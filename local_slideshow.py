@@ -1,6 +1,7 @@
 import os
 import random
 import time
+os.environ["PYGAME_BLEND_ALPHA_SDL2"] = "1"
 import pygame
 import traceback
 import requests
@@ -204,7 +205,8 @@ def reinit_pygame():
     """Quitte et réinitialise complètement Pygame et les ressources associées."""
     logger.debug(f"📸 Réinitialisation complète de Pygame...")
     pygame.quit()
-    pygame.init()
+    pygame.display.init()
+    pygame.font.init()
 
     global _icon_cache
     _icon_cache = {}
@@ -284,6 +286,12 @@ def get_pi_model():
                 return 5
             if 'Raspberry Pi 3' in model_str:
                 return 3
+            if 'Raspberry Pi 2' in model_str:
+                return 2
+            if 'Zero' in model_str:
+                return 1
+            if 'Raspberry Pi' in model_str:
+                return 1
     except FileNotFoundError:
         # Pas un Raspberry Pi ou un système où ce fichier n'existe pas
         return None
@@ -305,7 +313,13 @@ def parse_color(hex_color):
 # New function to perform a transition between two images
 def perform_transition(screen, old_image_surface, new_image_path, duration, screen_width, screen_height, main_font, config, transition_type):
     clock = pygame.time.Clock()
-    fps = 60 # FPS for the transition
+    fps_config = config.get("transition_fps", "auto")
+    if fps_config == "30":
+        fps = 30
+    elif fps_config == "60":
+        fps = 60
+    else: # "auto"
+        fps = 30 if get_pi_model() in [1, 2, 3] else 60
     num_frames = int(duration * fps)
     if num_frames == 0: # Avoid division by zero if duration is too small
         num_frames = 1
@@ -324,13 +338,16 @@ def perform_transition(screen, old_image_surface, new_image_path, duration, scre
     new_pil_image_scaled = new_pil_image.copy()
     new_pil_image_scaled.thumbnail((screen_width, screen_height), Image.Resampling.LANCZOS)
     
-    new_surface_scaled = pygame.Surface((screen_width, screen_height))
+    # Optimisation majeure : convert() pour aligner le format de pixels sur celui de l'écran
+    new_surface_scaled = pygame.Surface((screen_width, screen_height)).convert()
     new_surface_scaled.fill((0,0,0)) # Black background for new image
     
     img_x = (screen_width - new_pil_image_scaled.width) // 2
     img_y = (screen_height - new_pil_image_scaled.height) // 2
     
-    new_surface_scaled.blit(pygame.image.fromstring(new_pil_image_scaled.tobytes(), new_pil_image_scaled.size, new_pil_image_scaled.mode), (img_x, img_y))
+    # Optimisation majeure : convert() pour aligner le format de pixels de l'image sur celui de l'écran
+    temp_surf = pygame.image.fromstring(new_pil_image_scaled.tobytes(), new_pil_image_scaled.size, new_pil_image_scaled.mode).convert()
+    new_surface_scaled.blit(temp_surf, (img_x, img_y))
 
     # Récupérer les métadonnées pour l'image en cours de transition
     photo_metadata = get_photo_metadata(new_image_path)
@@ -339,15 +356,29 @@ def perform_transition(screen, old_image_surface, new_image_path, duration, scre
     overlay_surface = pygame.Surface((screen_width, screen_height), pygame.SRCALPHA)
     draw_overlay(overlay_surface, screen_width, screen_height, config, main_font, photo_metadata)
 
+    # Pi 1, 2, 3 downscaling optimization for transitions
+    is_low_end_pi = (get_pi_model() in [1, 2, 3])
+    if is_low_end_pi:
+        small_width, small_height = screen_width // 2, screen_height // 2
+        old_image_small = pygame.transform.scale(old_image_surface, (small_width, small_height)).convert()
+        new_surface_small = pygame.transform.scale(new_surface_scaled, (small_width, small_height)).convert()
+        temp_surface_small = pygame.Surface((small_width, small_height)).convert()
+
     for i in range(num_frames + 1):
         progress = i / num_frames # 0.0 to 1.0
 
         if transition_type == "fade":
             alpha = int(255 * progress)
-            temp_new_surface_with_alpha = new_surface_scaled.copy()
-            temp_new_surface_with_alpha.set_alpha(alpha)
-            screen.blit(old_image_surface, (0, 0))
-            screen.blit(temp_new_surface_with_alpha, (0, 0))
+            if is_low_end_pi:
+                new_surface_small.set_alpha(alpha)
+                temp_surface_small.blit(old_image_small, (0, 0))
+                temp_surface_small.blit(new_surface_small, (0, 0))
+                pygame.transform.scale(temp_surface_small, (screen_width, screen_height), screen)
+            else:
+                # Optimisation majeure : on modifie l'alpha directement sur la surface d'origine sans faire de copie lourde
+                new_surface_scaled.set_alpha(alpha)
+                screen.blit(old_image_surface, (0, 0))
+                screen.blit(new_surface_scaled, (0, 0))
         elif transition_type.startswith("slide_"):
             # Determine slide direction
             direction = transition_type.split("_")[1]
@@ -1613,6 +1644,17 @@ def fade_to_black(screen, previous_surface, duration, clock):
         pygame.display.flip()
         clock.tick(60)
 
+def draw_loading_banner(screen, text, width, height, font):
+    """Affiche un écran noir avec un message au centre pour informer l'utilisateur."""
+    try:
+        screen.fill((0, 0, 0))
+        text_surface = font.render(text, True, (255, 255, 255))
+        text_rect = text_surface.get_rect(center=(width // 2, height // 2))
+        screen.blit(text_surface, text_rect)
+        pygame.display.flip()
+    except Exception as e:
+        logger.warning(f"Erreur lors du dessin du bandeau : {e}")
+
 def display_video(screen, video_path, screen_width, screen_height, config, main_font, previous_surface, clock):
     """Affiche une vidéo en plein écran en utilisant le lecteur externe mpv."""
     global _current_background_music
@@ -1623,22 +1665,31 @@ def display_video(screen, video_path, screen_width, screen_height, config, main_
     hwdec_enabled = config.get("video_hwdec_enabled", True)
     pi_model = get_pi_model()
 
-    # Sur RPi, on quitte totalement Pygame pour libérer les ressources graphiques (CMA)
-    # car Trixie/Sway consomment trop pour avoir deux surfaces plein écran en même temps.
-    if pi_model in [3, 4, 5]:
-        logger.info(f"📸 [Pi {pi_model}] Quitting Pygame entirely to free resources for video playback.")
+    # 1. Afficher un bandeau de chargement avant le lancement (avec symbole sablier unicode supporté par la police)
+    if main_font:
+        draw_loading_banner(screen, "⌛ Chargement de la vidéo...", screen_width, screen_height, main_font)
+        time.sleep(0.5)
+
+    # Pour éviter les conflits de surface graphique (CMA et Wayland scanout) entre Pygame et mpv,
+    # on ferme proprement Pygame avant le lancement de mpv sur TOUS les modèles de Raspberry Pi (1/2/3/4/5).
+    # Sur ces cartes, laisser Pygame ouvert crée un conflit de ressources EGL sur le GPU, bloquant mpv indéfiniment.
+    # On ajoute une pause de 0.8 seconde après la fermeture pour laisser le temps au compositeur Wayland
+    # de libérer la surface d'affichage.
+    if pi_model in [1, 2, 3, 4, 5]:
+        logger.info(f"📸 [Pi {pi_model}] Closing Pygame to release graphics overlay context for mpv.")
         pygame.quit()
+        time.sleep(0.8)
     elif audio_enabled:
         if pygame.mixer.get_init(): pygame.mixer.quit()
 
     try:
         # 1. Fondu au noir avant de lancer la vidéo (Uniquement si Pygame n'est pas déjà fermé)
-        if previous_surface and pi_model not in [3, 4, 5]:
+        if previous_surface and pi_model not in [1, 2, 3, 4, 5]:
             fade_to_black(screen, previous_surface, transition_duration / 2, clock)
         
         logger.info(f"📸 Lancement de la vidéo avec mpv : {video_path}")
         # On réaffiche la souris au cas où l'utilisateur voudrait interagir avec mpv (barre de progression, etc.)
-        if pi_model not in [3, 4, 5]:
+        if pi_model not in [1, 2, 3, 4, 5]:
             pygame.mouse.set_visible(True)
         
         # --- NOUVELLE APPROCHE : Retour à MPV avec une configuration robuste ---
@@ -1649,22 +1700,17 @@ def display_video(screen, video_path, screen_width, screen_height, config, main_
             '--fs', '--no-osc', '--no-osd-bar', '--loop=no'
         ]
         
-        # On retire impérativement --ontop pour le Pi 3 sur Trixie/Wayland
+        # Si on est sur Pi 3, on ne met pas --ontop (bug Wayland). 
+        # Pour tous les autres modèles (Pi 1/2 où Pygame tourne en dessous, ou Pi 4/5), on force --ontop au premier plan.
         if pi_model != 3:
             command.append('--ontop')
 
         if hwdec_enabled:
-            # --- MODIFICATION SIGALOU 28/01/2026 ---
-            # Logique de décodage matériel spécifique au modèle de Raspberry Pi
-            # pour une performance optimale, notamment sur Pi 4.
-            if pi_model in [4, 5]:
-                logger.info(f"[Video Playback] Raspberry Pi 4/5 détecté. Mode DMABUF Haute Performance.")
+            # Pour tous les modèles de Raspberry Pi (1/2/3/4/5), on essaie en premier le mode DMABUF Haute Performance.
+            # C'est le seul mode matériel direct (zéro-copie) qui évite les saccades de bande passante et l'écran noir de 15s.
+            if pi_model in [1, 2, 3, 4, 5]:
+                logger.info(f"[Video Playback] Raspberry Pi {pi_model} détecté. Mode DMABUF Haute Performance.")
                 command.extend(['-v', '--hwdec=v4l2m2m', '--vo=dmabuf-wayland', '--wayland-app-id=mpv', '--log-file=/tmp/mpv_pimmich.log'])
-            elif pi_model == 3:
-                logger.info(f"[Video Playback] Raspberry Pi 3 détecté. Mode compatibilité Trixie (Clean Switch).")
-                command.append('-v') # Mode verbeux pour capturer l'erreur réelle
-                # Sur Pi 3 Trixie, on utilise un mode plus robuste et on force un fichier de log externe
-                command.extend(['--hwdec=v4l2m2m-copy', '--vo=gpu', '--gpu-context=wayland', '--wayland-app-id=mpv', '--log-file=/tmp/mpv_pimmich.log'])
             else:
                 # Fallback pour les autres systèmes ou si la détection échoue
                 logger.info(f"[Video Playback] Modèle de Pi non spécifique détecté. Utilisation de '--hwdec=auto'.")
@@ -1694,21 +1740,73 @@ def display_video(screen, video_path, screen_width, screen_height, config, main_
              command.append('--no-audio')
 
         
-        logger.info(f"📸 Executing mpv command: {' '.join(command)}")
-        # Petite pause pour laisser le système d'affichage se stabiliser
-        time.sleep(1)
+        # Si on est sur un Raspberry Pi (1/2/3/4/5), on essaie d'abord le mode DMABUF Haute Performance.
+        # Si cela échoue, on se rabat sur le mode de compatibilité GPU (avec cache de shaders).
+        commands_to_try = [command]
+        if hwdec_enabled and pi_model in [1, 2, 3, 4, 5]:
+            shader_cache_dir = os.path.join(BASE_DIR, "cache", "mpv_shaders")
+            os.makedirs(shader_cache_dir, exist_ok=True)
+            cmd_fallback = [
+                'mpv',
+                '--no-config',
+                '--no-terminal',
+                '--fs', '--no-osc', '--no-osd-bar', '--loop=no',
+                '-v',
+                '--profile=fast',
+                '--hwdec=v4l2m2m-copy',
+                '--vo=gpu',
+                '--gpu-context=wayland',
+                '--gpu-shader-cache=yes',
+                f'--gpu-shader-cache-dir={shader_cache_dir}',
+                '--scale=bilinear',
+                '--cscale=bilinear',
+                '--dscale=bilinear',
+                '--vd-lavc-dr=yes',
+                '--wayland-app-id=mpv',
+                '--log-file=/tmp/mpv_pimmich.log',
+                video_path
+            ]
+            if pi_model != 3:
+                cmd_fallback.append('--ontop')
+            if audio_enabled:
+                cmd_fallback.extend([f'--volume={audio_volume}', '--no-mute'])
+            else:
+                cmd_fallback.append('--no-audio')
+            
+            commands_to_try = [command, cmd_fallback]
         
-        # On redirige stderr vers stdout pour ne rien rater du tout dans le diagnostic
-        try:
-            result = subprocess.run(
-                command, 
-                check=True, 
-                env=os.environ.copy(), 
-                stdout=subprocess.PIPE, 
-                stderr=subprocess.STDOUT, 
-                text=True
-            )
-        except subprocess.CalledProcessError as e:
+        success = False
+        last_error = None
+        
+        # Watchdog (timeout de sécurité) fixe de 90 secondes pour éviter de bloquer le diaporama si mpv freeze.
+        # Pas d'appel ffprobe dynamique pour optimiser la réactivité au démarrage.
+        timeout_limit = 90.0
+
+        for idx, cmd_to_run in enumerate(commands_to_try):
+            logger.info(f"📸 Executing mpv command (try {idx+1}/{len(commands_to_try)}): {' '.join(cmd_to_run)}")
+            # Très courte pause pour laisser le système se caler
+            time.sleep(0.1)
+            
+            try:
+                result = subprocess.run(
+                    cmd_to_run, 
+                    check=True, 
+                    env=os.environ.copy(), 
+                    stdout=subprocess.PIPE, 
+                    stderr=subprocess.STDOUT, 
+                    text=True,
+                    timeout=timeout_limit
+                )
+                success = True
+                break
+            except subprocess.TimeoutExpired:
+                logger.warning(f"⏱️ Le lecteur vidéo mpv a dépassé la limite de temps de sécurité ({timeout_limit}s). Processus tué.")
+                break
+            except subprocess.CalledProcessError as e:
+                last_error = e
+                logger.info(f"⚠️ Échec du mode d'affichage de l'essai {idx+1}. Tentative suivante...")
+                
+        if not success:
             logger.info(f"Erreur lors de l'exécution de mpv pour la vidéo {video_path}. mpv a retourné un code d'erreur.")
             
             # Extraction du log de diagnostic réel
@@ -1721,7 +1819,7 @@ def display_video(screen, video_path, screen_width, screen_height, config, main_
                 except Exception: 
                     pass
             
-            combined_output = e.stdout if (e.stdout and e.stdout.strip()) else (log_content if log_content.strip() else "Aucun message d'erreur capturé.")
+            combined_output = last_error.stdout if (last_error and last_error.stdout and last_error.stdout.strip()) else (log_content if log_content.strip() else "Aucun message d'erreur capturé.")
             logger.info(f"Détails de l'erreur mpv :\n{combined_output}")
     except Exception as e:
         logger.info(f"Erreur inattendue lors de la lecture de la vidéo {video_path}: {e}")
@@ -1729,7 +1827,7 @@ def display_video(screen, video_path, screen_width, screen_height, config, main_
         # --- Ré-initialiser le mixer de Pygame après la lecture vidéo ---
         # C'est crucial pour que Pygame puisse potentiellement jouer des sons plus tard,
         # et pour maintenir un état cohérent.
-        if audio_enabled and pi_model not in [3, 4, 5]:
+        if audio_enabled and pi_model not in [1, 2, 3, 4, 5]:
             logger.info(f"📸 Re-initializing pygame.mixer.")
             try:
                 pygame.mixer.init()
@@ -1737,7 +1835,7 @@ def display_video(screen, video_path, screen_width, screen_height, config, main_
                 logger.info(f"AVERTISSEMENT: Impossible de réinitialiser pygame.mixer: {e}")
         
         # Relancer la musique de fond de la playlist si nécessaire
-        if _current_background_music and pi_model not in [3, 4, 5]:
+        if _current_background_music and pi_model not in [1, 2, 3, 4, 5]:
             play_background_music(_current_background_music)
 
 
@@ -1755,9 +1853,10 @@ def start_slideshow():
         time.sleep(2)
         logger.debug(f"📸 Attente de 2s pour stabilisation ")
         
-        # ✅ NOUVEAU : Initialiser pygame et le module display explicitement
-        pygame.init()
-        logger.debug(f"📸 Pygame initialized.")
+        # ✅ NOUVEAU : Initialiser uniquement les modules d'affichage et de police pour économiser du CPU (éviter d'init le mixer)
+        pygame.display.init()
+        pygame.font.init()
+        logger.debug(f"📸 Pygame display and font modules initialized.")
         
         # ✅ FORCER l'initialisation du module display
         pygame.display.init()
@@ -2125,8 +2224,12 @@ def start_slideshow():
 
                 if is_video:
                     display_video(screen, photo_path, SCREEN_WIDTH, SCREEN_HEIGHT, config, main_font_loaded, previous_photo_surface, pygame.time.Clock())
-                    # Réappliquer le mode plein écran
-                    if pi_model in [3, 4, 5]:
+                    
+                    # Si Pygame a été fermé pour la vidéo (sur tous les Raspberry Pi), on ré-initialise l'affichage.
+                    # On laisse 0.8 seconde de pause pour laisser Wayland détruire la surface mpv avant de relancer Pygame.
+                    if pi_model in [1, 2, 3, 4, 5]:
+                        logger.info("📸 Attente de 0.8s de stabilisation avant réinitialisation d'affichage...")
+                        time.sleep(0.8)
                         screen, SCREEN_WIDTH, SCREEN_HEIGHT = reinit_pygame()
                         # Recharger la police car pygame.quit() l'a invalidée
                         font_path_config = config.get("clock_font_path", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf")
@@ -2139,9 +2242,14 @@ def start_slideshow():
                         if _current_background_music:
                             play_background_music(_current_background_music)
                     else:
-                        # Réappliquer le mode plein écran et cacher la souris après la vidéo pour éviter les bordures
+                        # Cas général (PC de bureau)
                         screen = pygame.display.set_mode((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.FULLSCREEN)
                         pygame.mouse.set_visible(False)
+                        
+                    # Afficher le bandeau de reprise après la lecture de la vidéo (avec symbole flèche circulaire unicode supportée)
+                    if main_font_loaded:
+                        draw_loading_banner(screen, "↻ Reprise du diaporama...", SCREEN_WIDTH, SCREEN_HEIGHT, main_font_loaded)
+                        time.sleep(0.5)
                 else: # C'est une image
                     current_pil_image = None # Initialize to None to ensure it's always defined
                     try:

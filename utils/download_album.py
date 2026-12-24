@@ -236,11 +236,48 @@ def download_and_extract_album(config):
 
         # yield {"type": "progress", "stage": "FETCHING_ASSETS", "percent": 15, "message": "Récupération de la liste des photos..."}
 
-        assets_url = f"{server_url}/api/albums/{album_id}"
-        response = requests.get(assets_url, headers=headers, timeout=30)
-        response.raise_for_status()
-        album_data = response.json()
-        assets = album_data.get("assets", [])
+        assets_url = f"{server_url}/api/search/metadata"
+        assets = []
+        page = 1
+        
+        while True:
+            # Si le mode aléatoire n'est pas actif et qu'on a déjà atteint la limite, on s'arrête
+            if not random_content_in_album and max_photos_to_download is not None and len(assets) >= max_photos_to_download:
+                break
+            
+            # Si on n'est pas en mode aléatoire, on peut limiter la taille demandée pour optimiser
+            request_size = 1000
+            if not random_content_in_album and max_photos_to_download is not None:
+                request_size = min(1000, max_photos_to_download - len(assets))
+                if request_size <= 0:
+                    break
+            
+            payload = {
+                "albumIds": [album_id],
+                "page": page,
+                "size": request_size,
+                "withExif": True
+            }
+            
+            try:
+                response = requests.post(assets_url, headers=headers, json=payload, timeout=30)
+                response.raise_for_status()
+                data = response.json()
+                # Les assets retournés par POST /api/search/metadata sont imbriqués sous la clé "assets"
+                assets_obj = data.get("assets", {})
+                items = assets_obj.get("items", [])
+                if not items:
+                    break
+                assets.extend(items)
+                if len(items) < request_size:
+                    break
+                page += 1
+            except requests.exceptions.RequestException as e:
+                yield yield_and_log(
+                    msg_type="error",
+                    message=f"Impossible de récupérer les photos de l'album : {str(e)}",
+                )
+                return
 
         # Application de la limite max_photos_to_download
         total_assets = len(assets)
@@ -389,18 +426,41 @@ def download_and_extract_album(config):
     photos_folder = os.path.join("static", "photos", "immich")
     prepared_folder = os.path.join("static", "prepared", "immich")
 
-    # Vider les dossiers de destination avant l'import
-    if os.path.exists(photos_folder):
-        shutil.rmtree(photos_folder)
+    # Créer les dossiers de destination s'ils n'existent pas (on ne les supprime plus pour préserver le cache)
     os.makedirs(photos_folder, exist_ok=True)
-
-    if os.path.exists(prepared_folder):
-        shutil.rmtree(prepared_folder)
     os.makedirs(prepared_folder, exist_ok=True)
+
+    # Lire la liste des fichiers contenus dans l'archive zip avant l'extraction
+    import zipfile
+    zip_files_set = set()
+    try:
+        with zipfile.ZipFile(zip_path, 'r') as zip_ref:
+            for name in zip_ref.namelist():
+                zip_files_set.add(os.path.basename(name))
+    except Exception as e:
+        logger.error(f"[Sync] Erreur lors de la lecture de l'archive ZIP : {e}")
 
     try:
         unzip_archive(zip_path, photos_folder)
         clean_archive(zip_path)
+
+        # Nettoyage intelligent : supprimer les fichiers locaux du dossier source
+        # qui ne sont plus présents dans l'album Immich (le fichier zip)
+        if zip_files_set:
+            local_files = os.listdir(photos_folder)
+            deleted_count = 0
+            for local_file in local_files:
+                if os.path.isfile(os.path.join(photos_folder, local_file)):
+                    # Ne vérifier que les fichiers médias correspondants
+                    if local_file.lower().endswith(('.jpg', '.jpeg', '.png', '.heic', '.heif', '.mp4', '.mov', '.avi', '.mkv')):
+                        if local_file not in zip_files_set:
+                            try:
+                                os.remove(os.path.join(photos_folder, local_file))
+                                deleted_count += 1
+                            except OSError as e:
+                                logger.error(f"[Sync] Impossible de supprimer le fichier obsolète {local_file} : {e}")
+            if deleted_count > 0:
+                logger.info(f"[Sync] {deleted_count} photo(s) obsolète(s) supprimée(s) du dossier source.")
     except Exception as e:
         yield yield_and_log(
             msg_type="error",
