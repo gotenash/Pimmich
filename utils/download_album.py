@@ -153,6 +153,145 @@ def download_album_archive_local(server_url, api_key, asset_ids, zip_path):
         return False, str(e)
 
 
+def _extract_search_items(data):
+    """Extrait la liste d'assets depuis une réponse /api/search/metadata (formats v2 et v3)."""
+    if not isinstance(data, dict):
+        return []
+    assets_obj = data.get("assets")
+    if isinstance(assets_obj, dict) and isinstance(assets_obj.get("items"), list):
+        return assets_obj["items"]
+    if isinstance(data.get("items"), list):
+        return data["items"]
+    return []
+
+
+def _fetch_album_assets(server_url, headers, album_id, max_photos_to_download, random_content_in_album):
+    """
+    Récupère les assets d'un album Immich en restant compatible avec plusieurs versions d'API :
+    1. POST /api/search/metadata avec albumIds à la racine (Immich 3.0.1+)
+    2. GET  /api/albums/{album_id} (Immich < 3.0 et certains albums partagés)
+    3. POST /api/search/metadata avec filter.albumIds.any (schéma search v3)
+    Retourne (assets, last_error).
+    """
+    assets_url = f"{server_url}/api/search/metadata"
+    last_error = None
+    any_success = False
+
+    # --- Tentative 1 : POST /api/search/metadata (albumIds à la racine) ---
+    try:
+        assets = []
+        page = 1
+        while True:
+            if not random_content_in_album and max_photos_to_download is not None and len(assets) >= max_photos_to_download:
+                break
+
+            request_size = 1000
+            if not random_content_in_album and max_photos_to_download is not None:
+                request_size = min(1000, max_photos_to_download - len(assets))
+                if request_size <= 0:
+                    break
+
+            payload = {
+                "albumIds": [album_id],
+                "page": page,
+                "size": request_size,
+                "withExif": True,
+            }
+            response = requests.post(assets_url, headers=headers, json=payload, timeout=30)
+            response.raise_for_status()
+            any_success = True
+            data = response.json()
+            items = _extract_search_items(data)
+            if not items:
+                if page == 1:
+                    logger.warning(
+                        f"POST /api/search/metadata (albumIds) a retourné 0 asset pour l'album {album_id} "
+                        f"(clés réponse: {list(data.keys()) if isinstance(data, dict) else type(data).__name__}). "
+                        f"Essai de GET /api/albums/{{id}}..."
+                    )
+                break
+            assets.extend(items)
+            if len(items) < request_size:
+                break
+            page += 1
+
+        if assets:
+            logger.info(f"{len(assets)} asset(s) récupéré(s) via POST /api/search/metadata (albumIds).")
+            return assets, None
+    except requests.exceptions.RequestException as e:
+        last_error = e
+        logger.warning(f"Échec POST /api/search/metadata (albumIds) : {e}. Essai de GET /api/albums/{{id}}...")
+
+    # --- Tentative 2 : GET /api/albums/{album_id} (ancien endpoint Immich) ---
+    try:
+        album_url = f"{server_url}/api/albums/{album_id}"
+        response = requests.get(album_url, headers=headers, timeout=30)
+        response.raise_for_status()
+        any_success = True
+        album_data = response.json()
+        assets = album_data.get("assets", []) if isinstance(album_data, dict) else []
+        if assets:
+            logger.info(f"{len(assets)} asset(s) récupéré(s) via GET /api/albums/{album_id}.")
+            return assets, None
+        logger.warning(
+            f"GET /api/albums/{album_id} a retourné 0 asset "
+            f"(assetCount={album_data.get('assetCount') if isinstance(album_data, dict) else '?'}). "
+            f"Essai du format filter Immich..."
+        )
+    except requests.exceptions.RequestException as e:
+        last_error = e
+        logger.warning(f"Échec GET /api/albums/{album_id} : {e}. Essai du format filter Immich...")
+
+    # --- Tentative 3 : POST /api/search/metadata avec objet filter (Immich v3+) ---
+    try:
+        assets = []
+        cursor = None
+        while True:
+            if not random_content_in_album and max_photos_to_download is not None and len(assets) >= max_photos_to_download:
+                break
+
+            request_size = 1000
+            if not random_content_in_album and max_photos_to_download is not None:
+                request_size = min(1000, max_photos_to_download - len(assets))
+                if request_size <= 0:
+                    break
+
+            payload = {
+                "filter": {"albumIds": {"any": [album_id]}},
+                "size": request_size,
+                "withExif": True,
+            }
+            if cursor:
+                payload["cursor"] = cursor
+
+            response = requests.post(assets_url, headers=headers, json=payload, timeout=30)
+            response.raise_for_status()
+            any_success = True
+            data = response.json()
+            items = _extract_search_items(data)
+            if not items:
+                break
+            assets.extend(items)
+            assets_obj = data.get("assets") if isinstance(data, dict) else None
+            next_cursor = None
+            if isinstance(assets_obj, dict):
+                next_cursor = assets_obj.get("nextCursor")
+            if not next_cursor and isinstance(data, dict):
+                next_cursor = data.get("nextCursor")
+            if not next_cursor or len(items) < request_size:
+                break
+            cursor = next_cursor
+
+        if assets:
+            logger.info(f"{len(assets)} asset(s) récupéré(s) via POST /api/search/metadata (filter.albumIds.any).")
+            return assets, None
+    except requests.exceptions.RequestException as e:
+        last_error = e
+        logger.warning(f"Échec POST /api/search/metadata (filter.albumIds.any) : {e}")
+
+    return [], (None if any_success else last_error)
+
+
 def download_and_extract_album(config):
     server_url = config.get("immich_url")
     api_key = config.get("immich_token")
@@ -236,48 +375,15 @@ def download_and_extract_album(config):
 
         # yield {"type": "progress", "stage": "FETCHING_ASSETS", "percent": 15, "message": "Récupération de la liste des photos..."}
 
-        assets_url = f"{server_url}/api/search/metadata"
-        assets = []
-        page = 1
-        
-        while True:
-            # Si le mode aléatoire n'est pas actif et qu'on a déjà atteint la limite, on s'arrête
-            if not random_content_in_album and max_photos_to_download is not None and len(assets) >= max_photos_to_download:
-                break
-            
-            # Si on n'est pas en mode aléatoire, on peut limiter la taille demandée pour optimiser
-            request_size = 1000
-            if not random_content_in_album and max_photos_to_download is not None:
-                request_size = min(1000, max_photos_to_download - len(assets))
-                if request_size <= 0:
-                    break
-            
-            payload = {
-                "albumIds": [album_id],
-                "page": page,
-                "size": request_size,
-                "withExif": True
-            }
-            
-            try:
-                response = requests.post(assets_url, headers=headers, json=payload, timeout=30)
-                response.raise_for_status()
-                data = response.json()
-                # Les assets retournés par POST /api/search/metadata sont imbriqués sous la clé "assets"
-                assets_obj = data.get("assets", {})
-                items = assets_obj.get("items", [])
-                if not items:
-                    break
-                assets.extend(items)
-                if len(items) < request_size:
-                    break
-                page += 1
-            except requests.exceptions.RequestException as e:
-                yield yield_and_log(
-                    msg_type="error",
-                    message=f"Impossible de récupérer les photos de l'album : {str(e)}",
-                )
-                return
+        assets, fetch_error = _fetch_album_assets(
+            server_url, headers, album_id, max_photos_to_download, random_content_in_album
+        )
+        if not assets and fetch_error is not None:
+            yield yield_and_log(
+                msg_type="error",
+                message=f"Impossible de récupérer les photos de l'album : {str(fetch_error)}",
+            )
+            return
 
         # Application de la limite max_photos_to_download
         total_assets = len(assets)
