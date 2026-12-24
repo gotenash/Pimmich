@@ -31,7 +31,9 @@ from utils.playlist_manager import load_playlists, save_playlists
 from utils.auth_manager import change_password
 from utils.network_manager import get_interface_status, set_interface_state
 from utils.wifi_manager import set_wifi_config # Import the new utility
-from utils.display_manager import get_display_output_name, set_display_power
+import atexit
+from utils.display_manager import get_display_output_name, set_display_power, set_software_display_power
+from utils.presence_detector import PresenceMonitor
 from utils.prepare_all_photos import prepare_all_photos_with_progress
 from utils.import_usb_photos import import_usb_photos  # Déplacé dans utils
 from utils.metadata_utils import get_photo_metadata # Import get_photo_metadata
@@ -39,7 +41,6 @@ from utils.import_samba import import_samba_photos
 from utils.image_filters import apply_filter_to_image, add_text_to_polaroid, add_text_to_image, create_polaroid_effect
 from utils.voice_control_manager import start_voice_control, stop_voice_control, is_voice_control_running
 from utils.telegram_bot import PimmichBot
-import secrets
 import smbclient
 
 APP_INSTANCE_ID = secrets.token_hex(8)
@@ -941,16 +942,17 @@ def configure():
             'smb_update_interval_hours'
             # New fields
             , 'wifi_ssid', 'wifi_password', 'info_display_duration', 'telegram_bot_token',
-            'telegram_authorized_users', 'voice_control_language',
-            'voice_control_engine', 'skip_initial_auto_import',
+            'telegram_authorized_users', 'voice_control_language', 'skip_initial_auto_import',
             'tide_latitude', 'tide_longitude', 'stormglass_api_key', 'tide_offset_x', 'tide_offset_y', 'notification_sound_volume'
             , 'button_pin',
+            'presence_sensor_type', 'presence_pin', 'presence_echo_pin',
+            'presence_distance_cm', 'presence_timeout_seconds',
             'timezone'
         ]:
             if key in request.form:
                 value = request.form.get(key)
                 # Gérer les champs numériques
-                if key in ['display_duration', 'clock_offset_x', 'clock_offset_y', 'clock_font_size', 'weather_update_interval_minutes', 'immich_update_interval_hours', 'smb_update_interval_hours', 'display_width', 'display_height', 'info_display_duration', 'tide_offset_x', 'tide_offset_y', 'video_audio_volume', 'favorite_boost_factor', 'telegram_boost_duration_days', 'telegram_boost_factor', 'button_pin', 'smart_plug_on_delay', 'anniversary_boost_factor']: # Integer fields
+                if key in ['display_duration', 'clock_offset_x', 'clock_offset_y', 'clock_font_size', 'weather_update_interval_minutes', 'immich_update_interval_hours', 'smb_update_interval_hours', 'display_width', 'display_height', 'info_display_duration', 'tide_offset_x', 'tide_offset_y', 'video_audio_volume', 'favorite_boost_factor', 'telegram_boost_duration_days', 'telegram_boost_factor', 'button_pin', 'smart_plug_on_delay', 'anniversary_boost_factor', 'presence_pin', 'presence_echo_pin', 'presence_distance_cm', 'presence_timeout_seconds']: # Integer fields
                     try:
                         config[key] = int(value)
                     except (ValueError, TypeError):
@@ -1025,6 +1027,8 @@ def configure():
         config["pan_zoom_enabled"] = 'pan_zoom_enabled' in request.form # New checkbox handling
         config["button_enabled"] = 'button_enabled' in request.form
         config["smart_plug_enabled"] = 'smart_plug_enabled' in request.form
+        config["presence_enabled"] = 'presence_enabled' in request.form
+        config["presence_respect_schedule"] = 'presence_respect_schedule' in request.form
         config["transition_enabled"] = 'transition_enabled' in request.form # New checkbox handling
         config["clock_background_enabled"] = 'clock_background_enabled' in request.form
         config["slideshow_video_enabled"] = 'slideshow_video_enabled' in request.form
@@ -1039,6 +1043,7 @@ def configure():
         config["immich_auto_update"] = 'immich_auto_update' in request.form
         config["random_content_in_album"] = "random_content_in_album" in request.form
         config["smb_auto_update"] = 'smb_auto_update' in request.form
+        config["smb_include_subfolders"] = 'smb_include_subfolders' in request.form
 
         config["telegram_bot_enabled"] = 'telegram_bot_enabled' in request.form # 'telegram_enabled' is removed
         config["show_date"] = 'show_date' in request.form
@@ -1052,9 +1057,6 @@ def configure():
         # La gestion de l'activation/désactivation du contrôle vocal se fait maintenant via une API dédiée
         # mais il faut aussi sauvegarder son état ici pour la persistance au redémarrage.
         config['voice_control_enabled'] = 'voice_control_enabled' in request.form
-        # pour éviter les conflits avec le bouton "Enregistrer".
-        if 'porcupine_access_key' in request.form:
-            config['porcupine_access_key'] = request.form['porcupine_access_key']
         if 'voice_control_device_index' in request.form:
             config['voice_control_device_index'] = request.form['voice_control_device_index']
 
@@ -1600,12 +1602,14 @@ def schedule_worker():
         now_time = now.time()
         start_time = datetime.strptime(start_str, "%H:%M").time()
         end_time = datetime.strptime(end_str, "%H:%M").time()
-        in_schedule_at_boot = (start_time <= end_time and start_time <= now_time <= end_time) or \
-                              (start_time > end_time and (now_time >= start_time or now_time <= end_time))
-        
-        if in_schedule_at_boot:
+        in_schedule_at_boot = is_within_active_schedule(config, now)
+        presence_enabled_at_boot = config.get("presence_enabled", False)
+
+        if in_schedule_at_boot and not presence_enabled_at_boot:
             logger.info(f"📅 Entre {start_str} et {end_str} = Heures actives au démarrage, lancement du diaporama.")
             start_slideshow()
+        elif presence_enabled_at_boot:
+            logger.info("📅 Détection de présence activée au démarrage : l'écran sera géré par le capteur.")
     except Exception as e:
         logger.error(f"❌ Erreur critique dans la séquence de démarrage : {e}", exc_info=True)
 
@@ -1642,13 +1646,18 @@ def schedule_worker():
             last_schedule_state = in_schedule
             manual_override = config.get('manual_override')
             slideshow_is_running = is_slideshow_running()
+            presence_enabled = config.get("presence_enabled", False)
+            presence_respect_schedule = config.get("presence_respect_schedule", True)
 
+            # En mode présence 24h/24, le worker de présence gère seul l'allumage/extinction.
+            if presence_enabled and not presence_respect_schedule:
+                pass
             # Arrêt auto : uniquement si pas d'override "start"
-            if not in_schedule and slideshow_is_running and manual_override != "start":
+            elif not in_schedule and slideshow_is_running and manual_override != "start":
                 logger.info("📅 Heure inactive détectée et diaporama en cours. Arrêt...")
                 stop_slideshow()
-            # Démarrage auto : uniquement si pas d'override "stop"
-            elif in_schedule and not slideshow_is_running and manual_override != "stop":
+            # Démarrage auto : uniquement si pas d'override "stop" et hors mode présence
+            elif in_schedule and not slideshow_is_running and manual_override != "stop" and not presence_enabled:
                 logger.info("📅 Heure active mais le diaporama est arrêté. Séquence de démarrage...")
                 # 1. On s'assure que l'écran est allumé (via DPMS si pas de prise)
                 set_display_power(on=True)
@@ -2469,10 +2478,23 @@ def get_audio_devices():
         # L'importation peut échouer si les dépendances C (comme portaudio) sont manquantes
         import sounddevice as sd
         devices = sd.query_devices()
-        input_devices = [
-            {"index": i, "name": d['name'], "hostapi": sd.query_hostapis(d['hostapi'])['name']}
-            for i, d in enumerate(devices) if d['max_input_channels'] > 0
-        ]
+        
+        # On propose systématiquement le microphone par défaut (index vide)
+        # Cela permet d'activer le service même si l'énumération échoue car le micro est déjà occupé.
+        input_devices = [{"index": "", "name": _("🎤 Microphone par défaut"), "hostapi": "Auto"}]
+        
+        for i, d in enumerate(devices):
+            if d.get('max_input_channels', 0) > 0:
+                try:
+                    hostapi_name = sd.query_hostapis(d['hostapi'])['name']
+                    input_devices.append({
+                        "index": i, 
+                        "name": d['name'], 
+                        "hostapi": hostapi_name
+                    })
+                except:
+                    continue
+
         return jsonify({"success": True, "devices": input_devices})
     except Exception as e:
         # Renvoyer une erreur JSON claire au lieu de planter ou de renvoyer une liste vide.
@@ -2788,6 +2810,77 @@ def set_resolution():
         return jsonify({"success": True, "message": message})
     except Exception as e:
         return jsonify({"success": False, "message": f"Erreur lors de l'application de la résolution : {e}"}), 500
+
+presence_monitor = PresenceMonitor()
+atexit.register(presence_monitor.cleanup)
+
+def is_within_active_schedule(config, now=None):
+    """Indique si l'heure actuelle est dans la plage active configurée (semaine/week-end)."""
+    if now is None:
+        now = datetime.now()
+    is_weekend = now.weekday() >= 5
+    if is_weekend:
+        start_str = config.get("active_start_weekend", config.get("active_start", "07:00"))
+        end_str = config.get("active_end_weekend", config.get("active_end", "23:00"))
+    else:
+        start_str = config.get("active_start_weekday", config.get("active_start", "07:00"))
+        end_str = config.get("active_end_weekday", config.get("active_end", "22:00"))
+
+    now_time = now.time()
+    start_time = datetime.strptime(start_str, "%H:%M").time()
+    end_time = datetime.strptime(end_str, "%H:%M").time()
+    if start_time <= end_time:
+        return start_time <= now_time <= end_time
+    return now_time >= start_time or now_time <= end_time
+
+def presence_worker():
+    """
+    Thread en arrière-plan qui interroge le capteur de présence (ultrasons ou PIR/radar)
+    et réveille/met en veille l'écran via DPMS sans déclencher la prise connectée.
+    """
+    logger.info("Démarrage du worker de détection de présence")
+    last_config_load = 0.0
+    config = load_config()
+    while True:
+        try:
+            now_mono = time.monotonic()
+            if now_mono - last_config_load >= 2.0:
+                config = load_config()
+                last_config_load = now_mono
+
+            if not config.get("presence_enabled", False):
+                presence_monitor.evaluate(config, in_schedule=False)
+                time.sleep(2.0)
+                continue
+
+            in_schedule = is_within_active_schedule(config)
+            action = presence_monitor.evaluate(
+                config,
+                in_schedule=in_schedule,
+                manual_override=config.get("manual_override"),
+            )
+
+            if action == "wake":
+                logger.info("👤 Présence détectée : réveil de l'écran.")
+                if not is_slideshow_running():
+                    start_slideshow()
+                set_software_display_power(True)
+            elif action == "sleep":
+                logger.info("👤 Fin du délai de présence : mise en veille DPMS de l'écran.")
+                set_software_display_power(False)
+
+        except Exception as e:
+            logger.error(f"👤❌ Erreur dans le worker de détection de présence : {e}", exc_info=True)
+            time.sleep(2.0)
+            continue
+
+        time.sleep(0.5)
+
+@app.route('/api/presence/status', methods=['GET'])
+@login_required
+def get_presence_status():
+    """Retourne l'état en temps réel du capteur de présence."""
+    return jsonify(presence_monitor.get_status())
 
 @app.route('/api/smart_plug/status', methods=['GET'])
 @login_required
@@ -3687,6 +3780,10 @@ if __name__ == '__main__':
     # Démarrer le worker de planification du diaporama
     scheduler_thread = threading.Thread(target=schedule_worker, daemon=True)
     scheduler_thread.start()
+
+    # Démarrer le worker de détection de présence
+    presence_thread = threading.Thread(target=presence_worker, daemon=True)
+    presence_thread.start()
 
     # --- NOUVEAU: Démarrage du contrôle vocal si activé ---
     config = load_config()

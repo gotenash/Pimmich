@@ -30,6 +30,7 @@ def create_default_config():
         "smb_user": "",
         "smb_password": "",
         "smb_path": "/",
+        "smb_include_subfolders": False,
         "smb_auto_update": False,
         "smb_update_interval_hours": 24,
         "display_sources": ["immich"],
@@ -64,6 +65,14 @@ def create_default_config():
         "smart_plug_on_delay": 5,
         "smart_plug_status_url": "",
         "home_assistant_token": "",
+        # --- Détection de présence ---
+        "presence_enabled": False,
+        "presence_sensor_type": "grove_ultrasonic",
+        "presence_pin": 24,
+        "presence_echo_pin": 25,
+        "presence_distance_cm": 150,
+        "presence_timeout_seconds": 120,
+        "presence_respect_schedule": True,
         "wifi_ssid": "",
         "wifi_country": "FR",
         "wifi_password": "",
@@ -78,8 +87,11 @@ def create_default_config():
         "telegram_authorized_users": "",
         "voice_control_enabled": False,
         "voice_control_language": "fr",
-        "porcupine_access_key": "",
+        "voice_control_audio_gain": 1.0, # New: Digital gain for microphone input (e.g., 1.5, 2.0)
+        "voice_control_low_amplitude_threshold": 1000, # New: Threshold for low amplitude warning
         "voice_control_device_index": "",
+        "voice_control_wakeword_threshold": 0.75, # Seuil de détection du mot-clé (0.0 à 1.0)
+        "voice_control_simple_command_fuzzy_threshold": 90, # Précision requise pour les commandes (0 à 100)
         "notification_sound_volume": 80,
         
         # --- NOUVELLES VARIABLES : Métadonnées photo ---

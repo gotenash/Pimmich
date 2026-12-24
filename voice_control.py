@@ -5,16 +5,21 @@ import time
 import traceback
 from pathlib import Path
 import re
+import logging
 
 import requests
 import sounddevice as sd
-import pvporcupine
+import openwakeword
 import numpy as np
 import resampy
 import pygame
 from vosk import KaldiRecognizer, Model
 from thefuzz import process
 from num2words import num2words
+
+# --- Silence ONNX Runtime Warnings ---
+os.environ['ORT_LOGGING_LEVEL'] = '3' # 3 = ERROR
+logging.getLogger("onnxruntime").setLevel(logging.ERROR)
 
 from utils.config_manager import load_config
 from utils.voice_control_manager import PID_FILE as VOICE_PID_FILE, update_status_file
@@ -169,8 +174,9 @@ def play_playlist_by_name(recognized_text, lang='fr'):
         # 3. Trouver la correspondance la plus proche dans tous les alias
         best_match, score = process.extractOne(recognized_text, search_map.keys())
 
-        # On utilise un seuil de 80 pour être assez confiant
-        if score >= 80:
+        # On utilise un seuil configurable (par défaut 90 pour moins de faux positifs)
+        playlist_threshold = load_config().get('voice_control_simple_command_fuzzy_threshold', 90)
+        if score >= playlist_threshold:
             playlist_data = search_map[best_match]
             target_playlist_id = playlist_data['id']
             original_playlist_name = playlist_data['name']
@@ -208,11 +214,13 @@ def process_command(command_text, lang='fr'):
     print(f"[Voice] Commande reconnue ({lang}): '{command_text}'")
     
     lang_commands = COMMANDS.get(lang, COMMANDS['fr']) # Fallback sur le français
+    
+    # Use a configurable fuzzy threshold for simple commands
+    simple_command_fuzzy_threshold = load_config().get('voice_control_simple_command_fuzzy_threshold', 90)
 
     # Commandes simples
     for phrase, (sound, action) in lang_commands['simple_commands'].items():
-        if phrase in command_text:
-            play_sound(sound)
+        if process.extractOne(command_text, [phrase], score_cutoff=simple_command_fuzzy_threshold):
             action()
             return
 
@@ -258,8 +266,8 @@ def process_command(command_text, lang='fr'):
             
             # Mapper les noms de source parlés aux noms techniques
             source_map = {
-                "samba": "samba", "immich": "immich", "usb": "usb", "u s b": "usb",
-                "telegram": "telegram", "smartphone": "smartphone"            }
+                "samba": "samba", "immich": "immich", "i m i c h": "immich", "i m m i c h": "immich", 
+                "usb": "usb", "u s b": "usb", "telegram": "telegram", "smartphone": "smartphone" }
             
             if action and source_name in source_map:
                 play_sound('command_source_toggle')
@@ -336,39 +344,77 @@ def main():
                 # Ce n'est pas une erreur, l'utilisateur n'a peut-être pas créé tous les sons
                 sounds[name] = None
 
-        # --- Porcupine (Wake Word) ---
-        porcupine_access_key = config.get("porcupine_access_key")
-        if not porcupine_access_key or not porcupine_access_key.strip():
-            raise ValueError("La clé d'accès Porcupine est manquante ou vide dans la configuration.")
+        # --- openWakeWord (Wake Word) : Chargement de tous les modèles ---
+        from openwakeword.model import Model as OWWModel
         
-        # --- Sélection du modèle Porcupine basé sur la langue ---
-        if lang == 'fr':
-            keyword_filename = 'cadre-magique_raspberry-pi.ppn'
-            porcupine_model_path = os.path.join(os.path.dirname(pvporcupine.__file__), 'lib/common/porcupine_params_fr.pv')
-            if not os.path.exists(porcupine_model_path):
-                raise FileNotFoundError(f"Modèle de langue FR Porcupine non trouvé: {porcupine_model_path}")
-        else: # 'en' et autres langues par défaut
-            keyword_filename = 'magic-frame_raspberry-pi_en.ppn' # Nom de fichier d'exemple
-            porcupine_model_path = None # Utilise le modèle anglais par défaut
+        voice_models_dir = BASE_DIR / "voice_models"
+        # On récupère tous les fichiers .onnx du dossier (format requis par onnxruntime)
+        model_paths = [str(p) for p in voice_models_dir.glob("*.onnx")]
+        
+        if not model_paths:
+            print("[Voice] Aucun modèle personnalisé trouvé dans voice_models/. OWW utilisera ses modèles par défaut.")
+        
+        # Initialisation du modèle openWakeWord (API 0.6.0)
+        # Utilisation de getattr car l'attribut __version__ est parfois absent selon le mode d'installation
+        oww_version = getattr(openwakeword, "__version__", "Inconnue")
+        print(f"[Voice] Version openWakeWord détectée : {oww_version}")
 
-        keyword_path = str(BASE_DIR / "voice_models" / keyword_filename)
-        if not os.path.exists(keyword_path):
-            raise FileNotFoundError(f"Modèle de mot-clé '{keyword_path}' non trouvé. Veuillez l'entraîner sur la console Picovoice et le nommer correctement.")
+        # Vérification et téléchargement automatique des modèles de base manquants (melspectrogram, etc.)
+        try:
+            from openwakeword.utils import download_models
+            download_models()
+        except Exception as e:
+            print(f"[Voice] Avertissement lors de la vérification des modèles de base : {e}")
 
         try:
-            porcupine = pvporcupine.create(
-                access_key=porcupine_access_key,
-                keyword_paths=[keyword_path],
-                model_path=porcupine_model_path
-            )
-        except pvporcupine.PorcupineInvalidArgumentError as e:
-            raise ValueError(
-                f"Le fichier de mot-clé '{keyword_filename}' est incorrect. "
-                "Assurez-vous de l'avoir généré pour la plateforme 'Raspberry Pi' sur la console Picovoice. "
-                f"Erreur originale: {e}"
-            )
+            if model_paths:
+                print(f"[Voice] Chargement des modèles .onnx : {model_paths}")
+                # Avec la 0.6.0, on utilise les arguments nommés et on force le moteur ONNX
+                oww_model = OWWModel(wakeword_models=model_paths, inference_framework='onnx')
+            else:
+                oww_model = OWWModel(inference_framework='onnx')
+            
+            # --- PATCH CRITIQUE POUR TRIXIE/PYTHON 3.13 / ONNX 1.26+ ---
+            # Correction de l'erreur "Invalid rank for input: Got: 3 Expected: 2"
+            # Ce patch intercepte les appels au moteur ONNX pour ajuster les dimensions
+            # des tenseurs (Squeeze) si le modèle attend du Rang 2 au lieu du Rang 3.
+            for mdl in oww_model.models:
+                if mdl in oww_model.model_prediction_function:
+                    original_func = oww_model.model_prediction_function[mdl]
+                    onnx_session = oww_model.models[mdl]
+                    
+                    def create_patched_func(func_to_patch, session):
+                        def patched_func(x):
+                            if isinstance(x, np.ndarray):
+                                # 1. Déterminer la taille attendue par ce modèle précis
+                                try:
+                                    expected_size = session.get_inputs()[0].shape[1]
+                                except:
+                                    expected_size = 1536
+                                
+                                # 2. Aplatir le tenseur (Rang 3 -> Rang 2)
+                                if len(x.shape) == 3:
+                                    x = x.reshape(x.shape[0], -1)
+                                
+                                # 3. Tronquer si le buffer est trop grand (conflit de dimensions)
+                                if x.shape[1] > expected_size:
+                                    x = x[:, -expected_size:]
+                            return func_to_patch(x)
+                        return patched_func
+                    
+                    oww_model.model_prediction_function[mdl] = create_patched_func(original_func, onnx_session)
+                    print(f"[Voice] Correctif de dimension (Rank Patch) appliqué pour le modèle : {mdl}")
+
+        except Exception as e:
+            print(f"[Voice] Erreur fatale lors de l'initialisation OWW: {e}")
+            update_status_file({"status": "error", "message": f"Erreur OWW: {str(e)[:50]}"})
+            raise
         
-        TARGET_SAMPLERATE = porcupine.sample_rate # C'est 16000
+        TARGET_SAMPLERATE = 16000 
+        OWW_FRAME_SAMPLES = 1280  # Blocs de 80ms pour openWakeWord
+        
+        # On récupère la liste des noms de tous les modèles chargés
+        active_model_names = list(oww_model.models.keys())
 
         # --- NOUVEAU: Déterminer la fréquence native et adapter la taille de lecture ---
         # Logique de sélection de microphone plus robuste
@@ -403,9 +449,9 @@ def main():
             raise IOError(f"Impossible de récupérer les informations du microphone. Erreur: {e}")
 
         # Calculer le nombre de frames à lire à la fréquence native pour obtenir
-        # l'équivalent d'un frame_length à la fréquence cible.
-        read_frame_length = int(porcupine.frame_length * native_samplerate / TARGET_SAMPLERATE)
-        print(f"[Voice] Lecture de blocs de {read_frame_length} samples pour obtenir {porcupine.frame_length} samples à {TARGET_SAMPLERATE}Hz.")
+        # l'équivalent de OWW_FRAME_SAMPLES à la fréquence cible.
+        read_frame_length = int(OWW_FRAME_SAMPLES * native_samplerate / TARGET_SAMPLERATE)
+        print(f"[Voice] Lecture de blocs de {read_frame_length} samples pour obtenir {OWW_FRAME_SAMPLES} samples à {TARGET_SAMPLERATE}Hz.")
 
         # --- Vosk (Speech-to-Text) ---
         update_status_file({"status": "starting", "message": "Chargement du modèle de langue (Vosk)..."})
@@ -428,17 +474,20 @@ def main():
         
         # Construire le vocabulaire basé sur la langue
         if lang == 'fr':
-            base_commands = [
+            # Expanded base commands for better recognition of natural speech
+            base_commands = list(set([
                 "photo", "suivante", "précédente", "pause", "lecture", "lance", "lancer", "la", "playlist",
                 "éteindre", "le", "cadre", "passer", "en", "mode", "veille", "réveiller", "revenir", "au", "diaporama", "principal",
-                "afficher", "les", "cartes", "postales", "reçues", "activer", "désactiver", "source", "samba", "immich",
-                "usb", "u", "s", "b", "telegram", "smartphone",
+                "afficher", "les", "cartes", "postales", "reçues", "activer", "désactiver", "source", "samba", 
+                "immich", # Add immich directly as it's a common source name
+                "i", "m", "c", "h", # Suppression de 'immich' pour éviter le warning, remplacé par l'épellation
+                "usb", "u", "s", "b", "telegram", "smartphone", 
                 "durée", "pendant", "secondes", "cinq", "dix", "quinze", "vingt", "trente", "soixante", "[unk]"
-            ]
+            ]))
         else: # English
             base_commands = [
                 "photo", "next", "previous", "pause", "play", "playlist", "shut", "down", "the", "frame", "sleep", "mode", "return", "to", "main", "slideshow",
-                "wake", "up", "show", "postcards", "enable", "disable", "activate", "deactivate", "source", "samba", "immich", 
+                "wake", "up", "show", "postcards", "enable", "disable", "activate", "deactivate", "source", "samba", "immich",
                 "usb", "telegram", "smartphone", "duration", "for", "seconds", "five", "ten", "fifteen", "twenty", "thirty", "sixty", "[unk]"
             ]
 
@@ -456,7 +505,7 @@ def main():
                 else:
                     base_commands.append(word)
 
-        vocabulary = list(set(base_commands))
+        vocabulary = list(set(base_commands + ["un", "une", "des", "le", "la", "les", "de", "du", "des", "et", "ou", "mais", "donc", "or", "ni", "car", "si", "que", "qui", "quoi", "où", "quand", "comment", "pourquoi", "combien", "quel", "quelle", "quels", "quelles", "ce", "cette", "ces", "cet", "tout", "toute", "tous", "toutes", "plus", "moins", "très", "beaucoup", "peu", "trop", "assez", "encore", "déjà", "jamais", "toujours", "souvent", "rarement", "maintenant", "hier", "aujourd'hui", "demain", "ici", "là", "ailleurs", "partout", "rien", "quelque chose", "quelqu'un", "personne", "chacun", "chaque", "même", "autre", "différent", "pareil", "bon", "bonne", "mauvais", "mauvaise", "grand", "grande", "petit", "petite", "long", "longue", "court", "courte", "haut", "haute", "bas", "basse", "jeune", "vieux", "vieille", "nouveau", "nouvelle", "neuf", "neuve", "ancien", "ancienne", "premier", "première", "dernier", "dernière", "seul", "seule", "ensemble", "facile", "difficile", "simple", "compliqué", "clair", "claire", "obscur", "obscure", "rapide", "lent", "lente", "fort", "forte", "faible", "riche", "pauvre", "heureux", "heureuse", "triste", "content", "contente", "mécontent", "mécontente", "calme", "agité", "agitée", "sérieux", "sérieuse", "drôle", "gentil", "gentille", "méchant", "méchante", "intelligent", "intelligente", "bête", "stupide", "courageux", "courageuse", "peureux", "peureuse", "patient", "patiente"]))
         grammar = json.dumps(vocabulary, ensure_ascii=False)
         # Log détaillé pour le débogage
         print(f"[Voice] Grammaire de reconnaissance vocale définie avec {len(vocabulary)} mots : {', '.join(vocabulary)}")
@@ -508,17 +557,32 @@ def main():
                 # Convertir le résultat en int16
                 frame = (resampled_audio * 32767).astype(np.int16)
 
-                # S'assurer que le frame a la bonne taille (512)
-                if len(frame) > porcupine.frame_length:
-                    frame = frame[:porcupine.frame_length]
-                elif len(frame) < porcupine.frame_length:
-                    padding = np.zeros(porcupine.frame_length - len(frame), dtype=np.int16)
+                # S'assurer que le frame a la bonne taille (1280)
+                if len(frame) > OWW_FRAME_SAMPLES:
+                    frame = frame[:OWW_FRAME_SAMPLES]
+                elif len(frame) < OWW_FRAME_SAMPLES:
+                    padding = np.zeros(OWW_FRAME_SAMPLES - len(frame), dtype=np.int16)
                     frame = np.concatenate([frame, padding])
 
                 if not listening_for_command:
                     # Phase 1: Détection du mot-clé
-                    result = porcupine.process(frame)
-                    if result >= 0:
+                    predictions = oww_model.predict(frame)
+                    
+                    wake_word_detected = False
+                    ww_threshold = config.get('voice_control_wakeword_threshold', 0.75)
+                    # On vérifie si N'IMPORTE QUEL modèle actif dépasse le seuil
+                    for model_name in active_model_names:
+                        if predictions[model_name] > ww_threshold:
+                            print(f"[Voice] Mot-clé détecté par le modèle : {model_name} (score: {predictions[model_name]:.2f})")
+                            wake_word_detected = True
+                            break
+                    
+                    # Fallback si aucun modèle personnalisé n'est présent : on écoute 'hey jarvis'
+                    if not wake_word_detected and not active_model_names:
+                        if predictions.get('hey_jarvis', 0) > ww_threshold:
+                            wake_word_detected = True
+
+                    if wake_word_detected:
                         print(f"[Voice] Wake word detected!")
                         play_sound('listening')
                         listening_for_command = True
@@ -558,8 +622,6 @@ def main():
         traceback.print_exc()
         update_status_file({"status": "error", "message": str(e)})
     finally:
-        if 'porcupine' in locals() and porcupine:
-            porcupine.delete()
         if os.path.exists(VOICE_PID_FILE):
             os.remove(VOICE_PID_FILE)
         print("[Voice] Service arrêté.")

@@ -1088,6 +1088,18 @@ msgstr "共有のパス (オプション):"
 msgid "ex: Famille/2024"
 msgstr "例: 家族/2024"
 
+#: templates/configure.html.jinja:962
+msgid "Inclure les sous-dossiers"
+msgstr "サブフォルダーを含める"
+
+#: templates/configure.html.jinja:964
+msgid ""
+"Parcourt récursivement les sous-dossiers et préfixe le nom des fichiers pour "
+"éviter les doublons (ex : Utilisateur1_IMG_0001.jpg)."
+msgstr ""
+"サブフォルダーを再帰的にスキャンし、重複を避けるためにファイル名にプレフィックスを付けます"
+"（例：User1_IMG_0001.jpg）。"
+
 #: templates/configure.html.jinja:939
 msgid "Nom d'utilisateur (optionnel) :"
 msgstr "ユーザー名 (オプション):"
@@ -2927,3 +2939,89 @@ msgstr ""
 #~ "選択して仮想アルバム (プレイリスト) を作成します。\n"
 #~ "                    あらゆるソースからの写真。その後、\n"
 #~ "                    プレイリストからの写真。"
+
+msgid "Détection de présence (Économie d'énergie)"
+msgstr "人感検知（省電力）"
+
+msgid ""
+"Allume automatiquement l'écran pendant la durée choisie lorsqu'une personne "
+"passe devant un capteur relié aux broches GPIO du Raspberry Pi (utilise la "
+"mise en veille DPMS, sans couper la prise connectée)."
+msgstr ""
+"Raspberry Pi の GPIO ピンに接続されたセンサーの前を人が通ると、設定した時間だけ"
+"画面を自動的にオンにします（スマートプラグを切らずに DPMS スリープを使用します）。"
+
+msgid "Activer la détection de présence"
+msgstr "人感検知を有効にする"
+
+msgid "Type de capteur :"
+msgstr "センサーの種類："
+
+msgid "Grove Ultrasonic Ranger (1 broche SIG)"
+msgstr "Grove Ultrasonic Ranger（SIG 1ピン）"
+
+msgid "HC-SR04 (2 broches TRIG / ECHO)"
+msgstr "HC-SR04（TRIG / ECHO 2ピン）"
+
+msgid "Capteur PIR / Radar numérique (1 broche OUT)"
+msgstr "PIR / デジタルレーダーセンサー（OUT 1ピン）"
+
+msgid "Broche GPIO principale (BCM) :"
+msgstr "メイン GPIO ピン（BCM）："
+
+msgid "SIG (Grove), TRIG (HC-SR04) ou OUT (PIR/Radar). Défaut : GPIO 24 (pin physique 18)."
+msgstr "SIG（Grove）、TRIG（HC-SR04）、または OUT（PIR/レーダー）。デフォルト：GPIO 24（物理ピン18）。"
+
+msgid "Broche GPIO ECHO (BCM) :"
+msgstr "ECHO GPIO ピン（BCM）："
+
+msgid "Uniquement pour HC-SR04. Défaut : GPIO 25 (pin physique 22)."
+msgstr "HC-SR04 のみ。デフォルト：GPIO 25（物理ピン22）。"
+
+msgid "Distance de détection (cm) :"
+msgstr "検知距離（cm）："
+
+msgid "Durée d'allumage après détection (secondes) :"
+msgstr "検知後の点灯時間（秒）："
+
+msgid "Respecter les horaires d'allumage/extinction"
+msgstr "スケジュールに従う"
+
+msgid ""
+"Si coché, le capteur n'allume le cadre que pendant les plages horaires "
+"actives. Décochez pour un déclenchement 24h/24."
+msgstr ""
+"オンにすると、設定された稼働時間帯のみフレームを起動します。オフにすると24時間動作します。"
+
+msgid "État du capteur :"
+msgstr "センサーの状態："
+
+msgid "Distance mesurée :"
+msgstr "測定距離："
+
+msgid "Temps restant avant veille :"
+msgstr "スリープまでの残り時間："
+
+msgid ""
+"Attention câblage : les GPIO du Raspberry Pi fonctionnent en 3,3 V. Si votre "
+"capteur ultrasons est alimenté en 5 V (ex. HC-SR04 ou Grove v1), utilisez un "
+"pont diviseur de tension sur la broche de retour (ou alimentez un Grove v2.0 "
+"en 3,3 V)."
+msgstr ""
+"配線の注意：Raspberry Pi の GPIO は 3.3V 動作です。超音波センサーを 5V で駆動する"
+"場合（HC-SR04 や Grove v1 など）、戻りピンに分圧回路を使用してください（Grove v2.0 は 3.3V 駆動可能）。"
+
+msgid "GPIO non disponible"
+msgstr "GPIO は利用できません"
+
+msgid "Présence détectée"
+msgstr "人を検知しました"
+
+msgid "Actif (aucune présence)"
+msgstr "オン（検知なし）"
+
+msgid "En veille"
+msgstr "スリープ中"
+
+msgid "Indisponible"
+msgstr "利用不可"

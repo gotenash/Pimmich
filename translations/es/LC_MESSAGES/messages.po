@@ -1161,6 +1161,18 @@ msgstr "Ruta en el recurso compartido (opcional):"
 msgid "ex: Famille/2024"
 msgstr "ej: Familia/2024"
 
+#: templates/configure.html.jinja:962
+msgid "Inclure les sous-dossiers"
+msgstr "Incluir subcarpetas"
+
+#: templates/configure.html.jinja:964
+msgid ""
+"Parcourt récursivement les sous-dossiers et préfixe le nom des fichiers pour "
+"éviter les doublons (ex : Utilisateur1_IMG_0001.jpg)."
+msgstr ""
+"Recorre recursivamente las subcarpetas y añade un prefijo a los nombres de "
+"archivo para evitar duplicados (p. ej.: Usuario1_IMG_0001.jpg)."
+
 #: templates/configure.html.jinja:939
 msgid "Nom d'utilisateur (optionnel) :"
 msgstr "Nombre de usuario (opcional):"
@@ -3257,3 +3269,92 @@ msgstr ""
 #~ "Idioma\n"
 #~ "                            control de voz"
 
+
+msgid "Détection de présence (Économie d'énergie)"
+msgstr "Detección de presencia (Ahorro de energía)"
+
+msgid ""
+"Allume automatiquement l'écran pendant la durée choisie lorsqu'une personne "
+"passe devant un capteur relié aux broches GPIO du Raspberry Pi (utilise la "
+"mise en veille DPMS, sans couper la prise connectée)."
+msgstr ""
+"Enciende automáticamente la pantalla durante el tiempo elegido cuando alguien "
+"pasa frente a un sensor conectado a los pines GPIO de la Raspberry Pi (usa "
+"suspensión DPMS sin cortar el enchufe inteligente)."
+
+msgid "Activer la détection de présence"
+msgstr "Activar detección de presencia"
+
+msgid "Type de capteur :"
+msgstr "Tipo de sensor:"
+
+msgid "Grove Ultrasonic Ranger (1 broche SIG)"
+msgstr "Grove Ultrasonic Ranger (1 pin SIG)"
+
+msgid "HC-SR04 (2 broches TRIG / ECHO)"
+msgstr "HC-SR04 (2 pines TRIG / ECHO)"
+
+msgid "Capteur PIR / Radar numérique (1 broche OUT)"
+msgstr "Sensor PIR / Radar digital (1 pin OUT)"
+
+msgid "Broche GPIO principale (BCM) :"
+msgstr "Pin GPIO principal (BCM):"
+
+msgid "SIG (Grove), TRIG (HC-SR04) ou OUT (PIR/Radar). Défaut : GPIO 24 (pin physique 18)."
+msgstr "SIG (Grove), TRIG (HC-SR04) o OUT (PIR/Radar). Por defecto: GPIO 24 (pin físico 18)."
+
+msgid "Broche GPIO ECHO (BCM) :"
+msgstr "Pin GPIO ECHO (BCM):"
+
+msgid "Uniquement pour HC-SR04. Défaut : GPIO 25 (pin physique 22)."
+msgstr "Solo para HC-SR04. Por defecto: GPIO 25 (pin físico 22)."
+
+msgid "Distance de détection (cm) :"
+msgstr "Distancia de detección (cm):"
+
+msgid "Durée d'allumage après détection (secondes) :"
+msgstr "Duración encendido tras detección (segundos):"
+
+msgid "Respecter les horaires d'allumage/extinction"
+msgstr "Respetar el horario activo"
+
+msgid ""
+"Si coché, le capteur n'allume le cadre que pendant les plages horaires "
+"actives. Décochez pour un déclenchement 24h/24."
+msgstr ""
+"Si está marcado, el sensor solo enciende el marco durante el horario activo. "
+"Desmarca para activar 24/7."
+
+msgid "État du capteur :"
+msgstr "Estado del sensor:"
+
+msgid "Distance mesurée :"
+msgstr "Distancia medida:"
+
+msgid "Temps restant avant veille :"
+msgstr "Tiempo restante antes de suspensión:"
+
+msgid ""
+"Attention câblage : les GPIO du Raspberry Pi fonctionnent en 3,3 V. Si votre "
+"capteur ultrasons est alimenté en 5 V (ex. HC-SR04 ou Grove v1), utilisez un "
+"pont diviseur de tension sur la broche de retour (ou alimentez un Grove v2.0 "
+"en 3,3 V)."
+msgstr ""
+"Aviso de cableado: los GPIO de Raspberry Pi funcionan a 3,3 V. Si tu sensor "
+"ultrasónico se alimenta a 5 V (p. ej. HC-SR04 o Grove v1), usa un divisor de "
+"tensión en el pin de retorno (o alimenta un Grove v2.0 a 3,3 V)."
+
+msgid "GPIO non disponible"
+msgstr "GPIO no disponible"
+
+msgid "Présence détectée"
+msgstr "Presencia detectada"
+
+msgid "Actif (aucune présence)"
+msgstr "Activo (sin presencia)"
+
+msgid "En veille"
+msgstr "En reposo"
+
+msgid "Indisponible"
+msgstr "No disponible"

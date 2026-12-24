@@ -585,6 +585,89 @@
                         <span id="plug-test-status" class="text-sm font-medium"></span>
                     </div>
                 </fieldset>
+
+                <fieldset class="mt-4">
+                    <legend>
+                        <h3><i class="fas fa-walking mr-2"></i>{{ _("Détection de présence (Économie d'énergie)") }}</h3>
+                    </legend>
+                    <p class="text-sm text-gray-600 mb-3">
+                        {{ _("Allume automatiquement l'écran pendant la durée choisie lorsqu'une personne passe devant un capteur relié aux broches GPIO du Raspberry Pi (utilise la mise en veille DPMS, sans couper la prise connectée).") }}
+                    </p>
+
+                    <div class="form-check form-switch my-3">
+                        <input class="form-check-input" type="checkbox" id="presence_enabled"
+                            name="presence_enabled" {% if config.get('presence_enabled', False) %}checked{% endif %}>
+                        <label class="form-check-label" for="presence_enabled">{{ _("Activer la détection de présence") }}</label>
+                    </div>
+
+                    <div id="presence-options"
+                        class="space-y-4 {% if not config.get('presence_enabled', False) %}hidden{% endif %}">
+                        <div>
+                            <label for="presence_sensor_type" class="block text-sm font-medium text-gray-700">{{ _("Type de capteur :") }}</label>
+                            <select id="presence_sensor_type" name="presence_sensor_type"
+                                class="mt-1 block w-full rounded-md border-gray-300 shadow-sm">
+                                <option value="grove_ultrasonic" {% if config.get('presence_sensor_type', 'grove_ultrasonic') == 'grove_ultrasonic' %}selected{% endif %}>
+                                    {{ _("Grove Ultrasonic Ranger (1 broche SIG)") }}
+                                </option>
+                                <option value="hcsr04" {% if config.get('presence_sensor_type') == 'hcsr04' %}selected{% endif %}>
+                                    {{ _("HC-SR04 (2 broches TRIG / ECHO)") }}
+                                </option>
+                                <option value="pir" {% if config.get('presence_sensor_type') == 'pir' %}selected{% endif %}>
+                                    {{ _("Capteur PIR / Radar numérique (1 broche OUT)") }}
+                                </option>
+                            </select>
+                        </div>
+
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                            <div>
+                                <label for="presence_pin" class="block text-sm font-medium text-gray-700">{{ _("Broche GPIO principale (BCM) :") }}</label>
+                                <input type="number" id="presence_pin" name="presence_pin" min="1" max="27"
+                                    value="{{ config.get('presence_pin', 24) }}"
+                                    class="mt-1 block w-full rounded-md border-gray-300 shadow-sm">
+                                <p class="text-xs text-gray-500 mt-1">{{ _("SIG (Grove), TRIG (HC-SR04) ou OUT (PIR/Radar). Défaut : GPIO 24 (pin physique 18).") }}</p>
+                            </div>
+                            <div id="presence-echo-pin-group" class="{% if config.get('presence_sensor_type', 'grove_ultrasonic') != 'hcsr04' %}hidden{% endif %}">
+                                <label for="presence_echo_pin" class="block text-sm font-medium text-gray-700">{{ _("Broche GPIO ECHO (BCM) :") }}</label>
+                                <input type="number" id="presence_echo_pin" name="presence_echo_pin" min="1" max="27"
+                                    value="{{ config.get('presence_echo_pin', 25) }}"
+                                    class="mt-1 block w-full rounded-md border-gray-300 shadow-sm">
+                                <p class="text-xs text-gray-500 mt-1">{{ _("Uniquement pour HC-SR04. Défaut : GPIO 25 (pin physique 22).") }}</p>
+                            </div>
+                        </div>
+
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                            <div id="presence-distance-group" class="{% if config.get('presence_sensor_type', 'grove_ultrasonic') == 'pir' %}hidden{% endif %}">
+                                <label for="presence_distance_cm" class="block text-sm font-medium text-gray-700">{{ _("Distance de détection (cm) :") }}</label>
+                                <input type="number" id="presence_distance_cm" name="presence_distance_cm" min="5" max="400"
+                                    value="{{ config.get('presence_distance_cm', 150) }}"
+                                    class="mt-1 block w-full rounded-md border-gray-300 shadow-sm">
+                            </div>
+                            <div>
+                                <label for="presence_timeout_seconds" class="block text-sm font-medium text-gray-700">{{ _("Durée d'allumage après détection (secondes) :") }}</label>
+                                <input type="number" id="presence_timeout_seconds" name="presence_timeout_seconds" min="10" max="3600"
+                                    value="{{ config.get('presence_timeout_seconds', 120) }}"
+                                    class="mt-1 block w-full rounded-md border-gray-300 shadow-sm">
+                            </div>
+                        </div>
+
+                        <div class="form-check form-switch my-2">
+                            <input class="form-check-input" type="checkbox" id="presence_respect_schedule"
+                                name="presence_respect_schedule" {% if config.get('presence_respect_schedule', True) %}checked{% endif %}>
+                            <label class="form-check-label" for="presence_respect_schedule">{{ _("Respecter les horaires d'allumage/extinction") }}</label>
+                        </div>
+                        <p class="text-xs text-gray-500">{{ _("Si coché, le capteur n'allume le cadre que pendant les plages horaires actives. Décochez pour un déclenchement 24h/24.") }}</p>
+
+                        <div id="presence-status-box" class="p-3 bg-gray-100 rounded-lg border text-sm space-y-1">
+                            <p><strong>{{ _("État du capteur :") }}</strong> <span id="presence-status-state" class="font-mono">...</span></p>
+                            <p id="presence-status-distance-row"><strong>{{ _("Distance mesurée :") }}</strong> <span id="presence-status-distance" class="font-mono">-</span></p>
+                            <p><strong>{{ _("Temps restant avant veille :") }}</strong> <span id="presence-status-remaining" class="font-mono">-</span></p>
+                        </div>
+
+                        <p class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded p-2">
+                            {{ _("Attention câblage : les GPIO du Raspberry Pi fonctionnent en 3,3 V. Si votre capteur ultrasons est alimenté en 5 V (ex. HC-SR04 ou Grove v1), utilisez un pont diviseur de tension sur la broche de retour (ou alimentez un Grove v2.0 en 3,3 V).") }}
+                        </p>
+                    </div>
+                </fieldset>
             </div>
 
 
@@ -957,6 +1040,12 @@
                     <input type="text" id="smb_path" name="smb_path" value="{{ config.get('smb_path', '') }}"
                         placeholder="{{ _('ex: Famille/2024') }}">
 
+                    <div class="form-check form-switch my-3">
+                        <input class="form-check-input" type="checkbox" id="smb_include_subfolders" name="smb_include_subfolders" {% if config.get('smb_include_subfolders', False) %}checked{% endif %}>
+                        <label class="form-check-label ml-2" for="smb_include_subfolders">{{ _("Inclure les sous-dossiers") }}</label>
+                    </div>
+                    <p class="text-sm text-gray-600 mt-1 mb-3">{{ _("Parcourt récursivement les sous-dossiers et préfixe le nom des fichiers pour éviter les doublons (ex : Utilisateur1_IMG_0001.jpg).") }}</p>
+
                     <label for="smb_user">{{ _("Nom d'utilisateur (optionnel) :") }}</label>
                     <input type="text" id="smb_user" name="smb_user" value="{{ config.get('smb_user', '') }}">
 
@@ -1166,24 +1255,8 @@
                     </p>
 
                     <div class="p-4 border-l-4 border-blue-400 bg-blue-50 text-blue-700 mb-4">
-                        <p><strong>{{ _("Étape Manuelle Requise :") }}</strong> {{ _('Pour utiliser le mot-clé
-                            personnalisé "Cadre Magique", vous devez créer un modèle sur le site de Picovoice, le
-                            télécharger, et le placer dans le dossier `voice_models` sous le nom
-                            `cadre-magique_raspberry-pi.ppn`.') }}</p>
-                    </div>
-
-                    <div class="mt-4">
-                        <label for="voice_control_engine" class="block text-sm font-medium text-gray-700">{{ _("Moteur
-                            de mot-clé") }}</label>
-                        <select id="voice_control_engine" name="voice_control_engine"
-                            class="mt-1 block w-full rounded-md border-gray-300 shadow-sm">
-                            <option value="porcupine" {% if config.get('voice_control_engine', 'porcupine'
-                                )=='porcupine' %}selected{% endif %}>{{ _("Picovoice Porcupine (Recommandé, nécessite une clé API)") }}</option>
-                            <option value="vosk" {% if config.get('voice_control_engine', 'porcupine' )=='vosk'
-                                %}selected{% endif %}>{{ _("Vosk (Totalement local, sans clé API, plus gourmand)") }}</option>
-                        </select>
-                        <p class="text-xs text-gray-500 mt-1">{{ _("Choisissez 'Vosk' si vous ne souhaitez pas créer de
-                            compte Picovoice.") }}</p>
+                        <p><strong>{{ _("Moteur Open Source :") }}</strong> {{ _('Pimmich utilise désormais <strong>openWakeWord</strong>. Cette solution est 100%% locale, gratuite et respecte votre vie privée.') | safe }}</p>
+                        <p class="mt-2 text-sm">{{ _('Pour utiliser vos propres mots-clés, déposez vos fichiers <code>.onnx</code> dans le dossier <code>voice_models</code>. Le cadre les écoutera tous simultanément.') | safe }}</p>
                     </div>
 
                     <div class="form-check form-switch my-3">
@@ -1203,27 +1276,6 @@
                         </select>
                         <p class="text-xs text-gray-500 mt-1">{{ _("Le changement de langue nécessite un redémarrage du
                             service vocal (désactiver puis réactiver le contrôle vocal).") }}</p>
-                    </div>
-
-                    <div class="mt-4">
-                        <label for="porcupine_access_key" class="block text-sm font-medium text-gray-700">{{ _("Clé
-                            d'accès Picovoice Porcupine") }}</label>
-                        <div class="relative mt-1">
-                            <input type="password" id="porcupine_access_key" name="porcupine_access_key"
-                                value="{{ config.get('porcupine_access_key', '') }}"
-                                class="block w-full rounded-md border-gray-300 shadow-sm pr-10"
-                                placeholder="{{ _('Collez votre clé d\'accès ici') }}">
-                            <div class="absolute inset-y-0 right-0 pr-3 flex items-center">
-                                <button type="button"
-                                    class="toggle-password-btn text-gray-500 hover:bg-gray-200 rounded-md transition-colors w-auto p-2 flex items-center justify-center mt-0 bg-transparent border-none font-normal"
-                                    data-target="porcupine_access_key" title="{{ _('Afficher/Cacher la clé d\'accès') }}">
-                                    <i class="fas fa-eye"></i>
-                                </button>
-                            </div>
-                        </div>
-                        <p class="text-xs text-gray-500 mt-1">{{ _("Obtenez votre clé via le compte gratuit (Free Tier)
-                            sur la") }} <a href="https://console.picovoice.ai/" target="_blank"
-                                class="text-blue-600 hover:underline">Picovoice Console</a>.</p>
                     </div>
 
                     <div class="mt-4">
@@ -2494,6 +2546,69 @@
                     }
                 });
             });
+
+            // --- GESTION DE LA DÉTECTION DE PRÉSENCE ---
+            const presenceCheckbox = document.getElementById('presence_enabled');
+            const presenceOptions = document.getElementById('presence-options');
+            const presenceSensorType = document.getElementById('presence_sensor_type');
+            const presenceEchoGroup = document.getElementById('presence-echo-pin-group');
+            const presenceDistanceGroup = document.getElementById('presence-distance-group');
+            const presenceStatusDistanceRow = document.getElementById('presence-status-distance-row');
+
+            function updatePresenceFields() {
+                if (!presenceSensorType) return;
+                const type = presenceSensorType.value;
+                if (presenceEchoGroup) presenceEchoGroup.classList.toggle('hidden', type !== 'hcsr04');
+                if (presenceDistanceGroup) presenceDistanceGroup.classList.toggle('hidden', type === 'pir');
+                if (presenceStatusDistanceRow) presenceStatusDistanceRow.classList.toggle('hidden', type === 'pir');
+            }
+
+            async function fetchPresenceStatus() {
+                if (!presenceCheckbox || !presenceCheckbox.checked) return;
+                const stateSpan = document.getElementById('presence-status-state');
+                const distSpan = document.getElementById('presence-status-distance');
+                const remSpan = document.getElementById('presence-status-remaining');
+                if (!stateSpan) return;
+                try {
+                    const response = await fetch('/api/presence/status');
+                    if (!response.ok) return;
+                    const data = await response.json();
+                    if (!data.sensor_available) {
+                        stateSpan.textContent = "{{ _('GPIO non disponible') }}";
+                    } else if (data.last_error) {
+                        stateSpan.textContent = data.last_error;
+                    } else if (data.is_detected) {
+                        stateSpan.textContent = "{{ _('Présence détectée') }}";
+                    } else {
+                        stateSpan.textContent = data.is_screen_awake ? "{{ _('Actif (aucune présence)') }}" : "{{ _('En veille') }}";
+                    }
+                    if (distSpan) {
+                        distSpan.textContent = data.last_distance_cm !== null && data.last_distance_cm !== undefined
+                            ? `${data.last_distance_cm} cm`
+                            : '-';
+                    }
+                    if (remSpan) {
+                        remSpan.textContent = data.remaining_seconds > 0 ? `${data.remaining_seconds} s` : '-';
+                    }
+                } catch (e) {
+                    stateSpan.textContent = "{{ _('Indisponible') }}";
+                }
+            }
+
+            if (presenceCheckbox && presenceOptions) {
+                presenceCheckbox.addEventListener('change', () => {
+                    presenceOptions.classList.toggle('hidden', !presenceCheckbox.checked);
+                    if (presenceCheckbox.checked) fetchPresenceStatus();
+                });
+            }
+            if (presenceSensorType) {
+                presenceSensorType.addEventListener('change', updatePresenceFields);
+                updatePresenceFields();
+            }
+            if (presenceCheckbox && presenceCheckbox.checked) {
+                fetchPresenceStatus();
+                setInterval(fetchPresenceStatus, 2000);
+            }
 
             // --- NOUVEAU: GESTION DE L'INDICATEUR DE STATUT DE LA PRISE ---
             const statusIndicator = document.getElementById('smart-plug-status-indicator');

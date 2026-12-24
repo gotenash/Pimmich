@@ -152,12 +152,10 @@ Explorez les différents onglets pour personnaliser votre cadre :
 Pimmich supporte le contrôle vocal en **Français** et en **Anglais**.
 
 Pour utiliser un mot-clé personnalisé ("Cadre Magique", "Magic Frame"...), une étape manuelle est requise :
-1.  Créez un compte gratuit sur la Picovoice Console.
-2.  Allez dans la section "Porcupine" et créez votre mot-clé personnalisé.
-3.  Téléchargez le modèle pour la plateforme **Raspberry Pi**.
-4.  Renommez le fichier `.ppn` téléchargé en `cadre-magique_raspberry-pi.ppn` (pour le français) ou `magic-frame_raspberry-pi_en.ppn` (pour l'anglais, exemple).
-5.  Placez ce fichier dans le dossier `voice_models` à la racine du projet Pimmich.
-6.  Dans l'interface Pimmich, allez dans l'onglet `Vocal`, sélectionnez la langue, entrez votre "Access Key" Picovoice et activez le service.
+1.  Le contrôle vocal utilise désormais **openWakeWord**, une solution 100% locale et gratuite.
+2.  Par défaut, le cadre écoute le mot-clé **"Hey Jarvis"** (modèle universel très performant).
+3.  Pour utiliser **"Cadre Magique"**, placez un fichier `cadre_magique.onnx` (généré via openWakeWord) dans le dossier `voice_models`.
+4.  Dans l'interface Pimmich, allez dans l'onglet `Vocal`, sélectionnez la langue et activez simplement le service. Plus besoin de clé API !
 
 ### Commandes Disponibles
 

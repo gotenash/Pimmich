@@ -121,28 +121,19 @@ pip install resampy==0.4.3
 pip install "qrcode[pil]"
 echo "Mise à jour de la bibliothèque pour le bot Telegram..."
 pip install --upgrade python-telegram-bot
-echo "Installation des bibliothèques pour le contrôle vocal..."
-pip install vosk sounddevice numpy resampy thefuzz python-Levenshtein pygame num2words
-echo "Réinstallation forcée de pvporcupine pour inclure les modèles de langue..."
-pip install --force-reinstall --no-cache-dir pvporcupine
-echo "Vérification manuelle et téléchargement du modèle de langue français si manquant..."
+echo "Installation des bibliothèques pour le contrôle vocal (Vosk + openWakeWord 0.6.0)..."
+# On installe les dépendances lourdes d'abord
+pip install vosk sounddevice numpy resampy thefuzz python-Levenshtein pygame num2words onnxruntime scipy scikit-learn
+# On installe openwakeword 0.6.0 sans ses dépendances pour éviter le blocage de tflite-runtime sur Python 3.13
+pip install openwakeword==0.6.0 --no-deps
+
+echo "Téléchargement des modèles de base pour openWakeWord..."
+# Cette commande télécharge les modèles onnx indispensables (melspectrogram, etc.)
+python3 -c "from openwakeword.utils import download_models; download_models()"
+
+echo "Vérification manuelle et téléchargement du modèle de langue français Vosk si manquant..."
 
 SITE_PACKAGES_DIR=$(python3 -c "import site; print(site.getsitepackages()[0])")
-FR_MODEL_PATH="$SITE_PACKAGES_DIR/pvporcupine/lib/common/porcupine_params_fr.pv"
-
-if [ ! -f "$FR_MODEL_PATH" ]; then
-    echo "⚠️ Le modèle de langue français est manquant. Tentative de téléchargement manuel..."
-    FR_MODEL_URL="https://github.com/Picovoice/porcupine/raw/master/lib/common/porcupine_params_fr.pv"
-    DEST_DIR=$(dirname "$FR_MODEL_PATH")
-    mkdir -p "$DEST_DIR"
-    if ! wget -q -O "$FR_MODEL_PATH" "$FR_MODEL_URL"; then
-        echo "❌ ERREUR: Le téléchargement manuel du modèle de langue a échoué. Le contrôle vocal ne fonctionnera pas."
-    else
-        echo "✅ Modèle de langue français téléchargé et installé manuellement."
-    fi
-else
-    echo "✅ Le modèle de langue français est déjà présent."
-fi
 
 echo "=== [NOUVEAU] Téléchargement du son de notification vocale ==="
 SOUNDS_DIR="static/sounds"
