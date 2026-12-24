@@ -311,6 +311,27 @@ def parse_color(hex_color):
         return (255, 255, 255) # Default to white if invalid
 
 # New function to perform a transition between two images
+def _build_fitted_pygame_surface(pil_image, screen_width, screen_height):
+    """
+    Crée une surface Pygame exactement aux dimensions de l'écran en conservant le ratio
+    et en centrant l'image sur fond noir si sa résolution diffère (ex: photos 1080p sur TV 720p).
+    """
+    if pil_image.mode != 'RGB':
+        pil_image = pil_image.convert('RGB')
+
+    if pil_image.size == (screen_width, screen_height):
+        return pygame.image.fromstring(pil_image.tobytes(), pil_image.size, pil_image.mode).convert()
+
+    fitted = pil_image.copy()
+    fitted.thumbnail((screen_width, screen_height), Image.Resampling.LANCZOS)
+    surface = pygame.Surface((screen_width, screen_height)).convert()
+    surface.fill((0, 0, 0))
+    img_x = (screen_width - fitted.width) // 2
+    img_y = (screen_height - fitted.height) // 2
+    temp_surf = pygame.image.fromstring(fitted.tobytes(), fitted.size, fitted.mode).convert()
+    surface.blit(temp_surf, (img_x, img_y))
+    return surface
+
 def perform_transition(screen, old_image_surface, new_image_path, duration, screen_width, screen_height, main_font, config, transition_type):
     clock = pygame.time.Clock()
     fps_config = config.get("transition_fps", "auto")
@@ -1479,8 +1500,9 @@ def display_photo_with_pan_zoom(screen, pil_image, screen_width, screen_height, 
         display_duration = config.get("display_duration", 10)
         logger.info(f"⏳ Pause de {display_duration} secondes.") # Debug print
         
-        # Always blit the base image first (this will be overwritten by animation if enabled)
-        pygame_image_base = pygame.image.fromstring(pil_image.tobytes(), pil_image.size, pil_image.mode)
+        # Always blit the base image fitted to the actual screen resolution first
+        # (fixes oversized images e.g. 1080p prepared photos displayed on a 720p TV)
+        pygame_image_base = _build_fitted_pygame_surface(pil_image, screen_width, screen_height)
         screen.blit(pygame_image_base, (0, 0))
         
         if not pan_zoom_enabled: # If pan/zoom is disabled, just show static image
@@ -2284,9 +2306,8 @@ def start_slideshow():
                             # For the first image or no transition, just load and blit it directly
                             current_pil_image = Image.open(photo_path)
                             if current_pil_image.mode != 'RGB': current_pil_image = current_pil_image.convert('RGB')
-                            # For the first image, we need to blit it directly before pan/zoom takes over
-                            # This blit is only for the initial display, not part of pan/zoom animation
-                            screen.blit(pygame.image.fromstring(current_pil_image.tobytes(), current_pil_image.size, current_pil_image.mode), (0,0)) # type: ignore
+                            # For the first image, we need to blit it fitted to the screen before pan/zoom takes over
+                            screen.blit(_build_fitted_pygame_surface(current_pil_image, SCREEN_WIDTH, SCREEN_HEIGHT), (0, 0))
                             draw_overlay(screen, SCREEN_WIDTH, SCREEN_HEIGHT, config, main_font_loaded, None)
                             pygame.display.flip()
                     except Exception as e:

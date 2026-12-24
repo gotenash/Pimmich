@@ -25,12 +25,14 @@ fi
 
 
 echo "=== [3/12] Désactivation de l'économie d'énergie Wi-Fi ==="
-# Installation conditionnelle de RPi.GPIO (pour le ventilateur)
+# Installation conditionnelle de RPi.GPIO / rpi-lgpio (ventilateur, bouton, détection de présence)
 if [ -f "/etc/os-release" ]; then
     source /etc/os-release
     if [[ "$ID" == "raspbian" || "$ID" == "debian" ]]; then
-        echo "Détection de Raspberry Pi OS (ou Debian). Installation de RPi.GPIO..."
-        sudo apt-get install -y python3-rpi.gpio
+        echo "Détection de Raspberry Pi OS (ou Debian). Installation de python3-rpi-lgpio (fallback python3-rpi.gpio)..."
+        if ! sudo apt-get install -y python3-rpi-lgpio; then
+            sudo apt-get install -y python3-rpi.gpio
+        fi
     fi
 fi
 
@@ -119,8 +121,20 @@ echo "✅ NGINX redémarré et prêt"
 
 echo "=== [6/12] Création de l’environnement Python ==="
 cd "$(dirname "$0")"
-python3 -m venv venv
+python3 -m venv --system-site-packages venv
 source venv/bin/activate
+
+# Vérifier que RPi.GPIO est accessible dans le venv (notamment si le venv existait déjà sans --system-site-packages)
+if [ -f "/etc/os-release" ]; then
+    source /etc/os-release
+    if [[ "$ID" == "raspbian" || "$ID" == "debian" ]]; then
+        if ! python3 -c "import RPi.GPIO" 2>/dev/null; then
+            echo "Installation de rpi-lgpio dans le venv..."
+            sudo apt-get install -y swig liblgpio-dev
+            pip install --default-timeout=1000 --retries=10 rpi-lgpio || pip install --default-timeout=1000 --retries=10 RPi.GPIO || true
+        fi
+    fi
+fi
 
 echo "Mise à jour de pip..."
 pip install --default-timeout=1000 --retries=10 --upgrade pip

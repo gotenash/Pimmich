@@ -2,10 +2,12 @@ import logging
 import threading
 import time
 
+_GPIO_IMPORT_ERROR = None
 try:
     import RPi.GPIO as _DEFAULT_GPIO
-except (ImportError, RuntimeError):
+except Exception as _gpio_err:
     _DEFAULT_GPIO = None
+    _GPIO_IMPORT_ERROR = str(_gpio_err)
 
 logger = logging.getLogger("pimmich.presence_detector")
 
@@ -109,6 +111,8 @@ class PresenceMonitor:
 
     def _ensure_configured_locked(self, sensor_type, pin, echo_pin):
         if self._gpio is None:
+            if _GPIO_IMPORT_ERROR:
+                return False, f"RPi.GPIO non disponible ({_GPIO_IMPORT_ERROR})."
             return False, "RPi.GPIO non disponible sur ce système."
 
         if sensor_type not in VALID_SENSOR_TYPES:
