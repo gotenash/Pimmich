@@ -1706,9 +1706,12 @@ def display_video(screen, video_path, screen_width, screen_height, config, main_
             command.append('--ontop')
 
         if hwdec_enabled:
-            # Pour tous les modèles de Raspberry Pi (1/2/3/4/5), on essaie en premier le mode DMABUF Haute Performance.
-            # C'est le seul mode matériel direct (zéro-copie) qui évite les saccades de bande passante et l'écran noir de 15s.
-            if pi_model in [1, 2, 3, 4, 5]:
+            # Le Raspberry Pi 5 ne dispose pas de décodeur matériel H.264 (seulement HEVC) :
+            # on privilégie directement le décodage logiciel avec sortie GPU pour éviter les erreurs v4l2m2m.
+            if pi_model == 5:
+                logger.info("[Video Playback] Raspberry Pi 5 détecté. Utilisation de '--hwdec=no --vo=gpu'.")
+                command.extend(['--hwdec=no', '--vo=gpu'])
+            elif pi_model in [1, 2, 3, 4]:
                 logger.info(f"[Video Playback] Raspberry Pi {pi_model} détecté. Mode DMABUF Haute Performance.")
                 command.extend(['-v', '--hwdec=v4l2m2m', '--vo=dmabuf-wayland', '--wayland-app-id=mpv', '--log-file=/tmp/mpv_pimmich.log'])
             else:
@@ -1740,10 +1743,10 @@ def display_video(screen, video_path, screen_width, screen_height, config, main_
              command.append('--no-audio')
 
         
-        # Si on est sur un Raspberry Pi (1/2/3/4/5), on essaie d'abord le mode DMABUF Haute Performance.
-        # Si cela échoue, on se rabat sur le mode de compatibilité GPU (avec cache de shaders).
+        # Si on est sur un Raspberry Pi (1/2/3/4), on essaie d'abord le mode DMABUF Haute Performance.
+        # Si cela échoue, on se rabat sur v4l2m2m-copy GPU puis en dernier recours sur le décodage logiciel (--hwdec=no).
         commands_to_try = [command]
-        if hwdec_enabled and pi_model in [1, 2, 3, 4, 5]:
+        if hwdec_enabled and pi_model in [1, 2, 3, 4]:
             shader_cache_dir = os.path.join(BASE_DIR, "cache", "mpv_shaders")
             os.makedirs(shader_cache_dir, exist_ok=True)
             cmd_fallback = [
@@ -1772,8 +1775,24 @@ def display_video(screen, video_path, screen_width, screen_height, config, main_
                 cmd_fallback.extend([f'--volume={audio_volume}', '--no-mute'])
             else:
                 cmd_fallback.append('--no-audio')
+
+            cmd_soft_fallback = [
+                'mpv',
+                '--no-config',
+                '--no-terminal',
+                '--fs', '--no-osc', '--no-osd-bar', '--loop=no',
+                '--hwdec=no',
+                '--vo=gpu' if pi_model == 4 else '--vo=x11',
+                video_path
+            ]
+            if pi_model != 3:
+                cmd_soft_fallback.append('--ontop')
+            if audio_enabled:
+                cmd_soft_fallback.extend([f'--volume={audio_volume}', '--no-mute'])
+            else:
+                cmd_soft_fallback.append('--no-audio')
             
-            commands_to_try = [command, cmd_fallback]
+            commands_to_try = [command, cmd_fallback, cmd_soft_fallback]
         
         success = False
         last_error = None

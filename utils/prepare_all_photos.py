@@ -306,42 +306,51 @@ def prepare_photo(source_path, dest_path, output_width, output_height, source_ty
 def prepare_video(source_path, dest_path, output_width, output_height):
     """Prépare une vidéo pour l'affichage et génère sa vignette."""
     try:
-        # --- MODIFICATION SIGALOU 29/01/2026 (2) ---
-        # Logique d'encodage améliorée pour Pi 4/5 et meilleure gestion des erreurs.
-        encoder = 'libx264'
-        encoder_params = ['-preset', 'veryfast', '-crf', '23', '-profile:v', 'high', '-level', '4.0']
+        soft_encoder = ('libx264', ['-preset', 'veryfast', '-crf', '23', '-profile:v', 'high', '-level', '4.0'])
+        candidates = []
         pi_model = get_pi_model()
-        
-        try:
-            result = subprocess.run(['ffmpeg', '-encoders'], capture_output=True, text=True, check=True, timeout=20)
-            available_encoders = result.stdout
-            
-            # Priorité à l'encodeur matériel moderne v4l2m2m pour tous les modèles de Raspberry Pi (3, 4, 5)
-            if pi_model and 'h264_v4l2m2m' in available_encoders:
-                encoder = 'h264_v4l2m2m'
-                encoder_params = ['-b:v', '8M']
-                print(f"[Video Prep] Raspberry Pi {pi_model} détecté. Utilisation de l'encodeur matériel : h264_v4l2m2m")
-            elif pi_model and 'h264_omx' in available_encoders:
-                encoder = 'h264_omx'
-                encoder_params = ['-b:v', '8M']
-                print(f"[Video Prep] Raspberry Pi {pi_model} détecté. Utilisation de l'encodeur matériel legacy : h264_omx")
-            else:
-                print("[Video Prep] Aucun encodeur matériel trouvé, utilisation de l'encodeur logiciel : libx264")
-        except Exception as e:
-            print(f"[Video Prep] Avertissement : Impossible de détecter les encodeurs ({e}). Utilisation de l'encodeur logiciel par défaut.")
-        
-        command = [
-            'ffmpeg', '-i', source_path, '-vf', f"scale='min({output_width},iw)':'min({output_height},ih)':force_original_aspect_ratio=decrease,pad={output_width}:{output_height}:(ow-iw)/2:(oh-ih)/2",
-            '-c:v', encoder, *encoder_params,
-            '-pix_fmt', 'yuv420p',  # Ajout pour une meilleure compatibilité
-            '-c:a', 'aac', '-b:a', '128k',
-            '-y', dest_path
-        ]
-        
-        result = subprocess.run(command, check=False, capture_output=True, text=True, encoding='utf-8')
-        
-        if result.returncode != 0:
-            raise Exception(f"ffmpeg a échoué avec le code {result.returncode}. Erreur: {result.stderr.strip()}")
+
+        # Le Raspberry Pi 5 ne dispose pas d'encodeur matériel H.264 : utiliser directement libx264.
+        if pi_model in (3, 4):
+            try:
+                result = subprocess.run(['ffmpeg', '-encoders'], capture_output=True, text=True, check=True, timeout=20)
+                available_encoders = result.stdout
+                if 'h264_v4l2m2m' in available_encoders:
+                    candidates.append(('h264_v4l2m2m', ['-b:v', '8M']))
+                elif 'h264_omx' in available_encoders:
+                    candidates.append(('h264_omx', ['-b:v', '8M']))
+            except Exception as e:
+                print(f"[Video Prep] Avertissement : Impossible de détecter les encodeurs ({e}). Utilisation de l'encodeur logiciel par défaut.")
+
+        candidates.append(soft_encoder)
+
+        last_error = None
+        for idx, (encoder, encoder_params) in enumerate(candidates):
+            print(f"[Video Prep] Encodage de '{os.path.basename(source_path)}' avec : {encoder}")
+            command = [
+                'ffmpeg', '-i', source_path,
+                '-vf', f"scale='min({output_width},iw)':'min({output_height},ih)':force_original_aspect_ratio=decrease,pad={output_width}:{output_height}:(ow-iw)/2:(oh-ih)/2",
+                '-c:v', encoder, *encoder_params,
+                '-pix_fmt', 'yuv420p',  # Ajout pour une meilleure compatibilité
+                '-c:a', 'aac', '-b:a', '128k',
+                '-y', dest_path
+            ]
+
+            result = subprocess.run(command, check=False, capture_output=True, text=True, encoding='utf-8')
+            if result.returncode == 0:
+                last_error = None
+                break
+
+            last_error = f"ffmpeg a échoué avec le code {result.returncode}. Erreur: {result.stderr.strip()}"
+            if idx < len(candidates) - 1:
+                next_encoder = candidates[idx + 1][0]
+                logger.warning(
+                    f"[Video Prep] L'encodeur '{encoder}' a échoué (code {result.returncode}) pour "
+                    f"{os.path.basename(source_path)}, bascule automatique vers '{next_encoder}'."
+                )
+
+        if last_error is not None:
+            raise Exception(last_error)
     
     except Exception as video_e:
         raise Exception(f"Erreur lors du traitement de la vidéo '{os.path.basename(source_path)}': {video_e}")
