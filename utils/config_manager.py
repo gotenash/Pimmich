@@ -66,6 +66,8 @@ def create_default_config():
         "smart_plug_on_delay": 5,
         "smart_plug_status_url": "",
         "home_assistant_token": "",
+        # --- Contrôle TV HDMI-CEC ---
+        "hdmi_cec_enabled": False,
         # --- Détection de présence ---
         "presence_enabled": False,
         "presence_sensor_type": "grove_ultrasonic",

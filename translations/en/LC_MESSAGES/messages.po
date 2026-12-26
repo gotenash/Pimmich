@@ -3320,3 +3320,18 @@ msgstr "Sleeping"
 
 msgid "Indisponible"
 msgstr "Unavailable"
+
+msgid "Contrôle TV HDMI-CEC"
+msgstr "HDMI-CEC TV Control"
+
+msgid ""
+"Envoie un ordre d'allumage/veille directement par le câble HDMI (via cec-ctl "
+"/ v4l-utils). Indispensable si votre TV se coupe complètement en veille et "
+"ne se rallume pas avec le seul signal HDMI."
+msgstr ""
+"Sends power-on/standby commands directly over the HDMI cable (via cec-ctl / "
+"v4l-utils). Essential if your TV shuts down completely in standby and does "
+"not wake from HDMI signal alone."
+
+msgid "Activer le contrôle HDMI-CEC (Allumer / Veille TV)"
+msgstr "Enable HDMI-CEC control (TV Power On / Standby)"

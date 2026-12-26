@@ -3025,3 +3025,17 @@ msgstr "スリープ中"
 
 msgid "Indisponible"
 msgstr "利用不可"
+
+msgid "Contrôle TV HDMI-CEC"
+msgstr "HDMI-CEC テレビ制御"
+
+msgid ""
+"Envoie un ordre d'allumage/veille directement par le câble HDMI (via cec-ctl "
+"/ v4l-utils). Indispensable si votre TV se coupe complètement en veille et "
+"ne se rallume pas avec le seul signal HDMI."
+msgstr ""
+"HDMI ケーブル経由で直接電源オン・スタンバイ信号を送信します（cec-ctl / v4l-utils "
+"使用）。テレビが完全にスリープして HDMI 信号だけでは復帰しない場合に必須です。"
+
+msgid "Activer le contrôle HDMI-CEC (Allumer / Veille TV)"
+msgstr "HDMI-CEC 制御を有効にする（テレビ電源オン / スタンバイ）"

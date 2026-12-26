@@ -3576,3 +3576,15 @@ msgstr ""
 
 msgid "Indisponible"
 msgstr ""
+
+msgid "Contrôle TV HDMI-CEC"
+msgstr ""
+
+msgid ""
+"Envoie un ordre d'allumage/veille directement par le câble HDMI (via cec-ctl "
+"/ v4l-utils). Indispensable si votre TV se coupe complètement en veille et "
+"ne se rallume pas avec le seul signal HDMI."
+msgstr ""
+
+msgid "Activer le contrôle HDMI-CEC (Allumer / Veille TV)"
+msgstr ""

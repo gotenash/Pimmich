@@ -596,6 +596,20 @@
 
                 <fieldset class="mt-4">
                     <legend>
+                        <h3><i class="fas fa-tv mr-2"></i>{{ _("Contrôle TV HDMI-CEC") }}</h3>
+                    </legend>
+                    <p class="text-sm text-gray-600 mb-3">
+                        {{ _("Envoie un ordre d'allumage/veille directement par le câble HDMI (via cec-ctl / v4l-utils). Indispensable si votre TV se coupe complètement en veille et ne se rallume pas avec le seul signal HDMI.") }}
+                    </p>
+                    <div class="form-check form-switch my-2">
+                        <input class="form-check-input" type="checkbox" id="hdmi_cec_enabled"
+                            name="hdmi_cec_enabled" {% if config.get('hdmi_cec_enabled', False) %}checked{% endif %}>
+                        <label class="form-check-label" for="hdmi_cec_enabled">{{ _("Activer le contrôle HDMI-CEC (Allumer / Veille TV)") }}</label>
+                    </div>
+                </fieldset>
+
+                <fieldset class="mt-4">
+                    <legend>
                         <h3><i class="fas fa-walking mr-2"></i>{{ _("Détection de présence (Économie d'énergie)") }}</h3>
                     </legend>
                     <p class="text-sm text-gray-600 mb-3">

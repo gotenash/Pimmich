@@ -1039,6 +1039,7 @@ def configure():
         config["pan_zoom_enabled"] = 'pan_zoom_enabled' in request.form # New checkbox handling
         config["button_enabled"] = 'button_enabled' in request.form
         config["smart_plug_enabled"] = 'smart_plug_enabled' in request.form
+        config["hdmi_cec_enabled"] = 'hdmi_cec_enabled' in request.form
         config["presence_enabled"] = 'presence_enabled' in request.form
         config["presence_respect_schedule"] = 'presence_respect_schedule' in request.form
         config["transition_enabled"] = 'transition_enabled' in request.form # New checkbox handling
@@ -1073,7 +1074,8 @@ def configure():
             config['voice_control_device_index'] = request.form['voice_control_device_index']
 
         save_config(config)
-        restart_slideshow_process() # Redémarre uniquement le processus du diaporama
+        if not config.get('presence_enabled') or is_slideshow_running():
+            restart_slideshow_process() # Redémarre uniquement le processus du diaporama
         flash(_("Configuration enregistrée. Le diaporama a été relancé pour appliquer les changements."), "success")
         return redirect(url_for('configure'))
 
@@ -2939,11 +2941,31 @@ def presence_worker():
 
             if action == "wake":
                 logger.info("👤 Présence détectée : réveil de l'écran.")
+                # 1. Réveiller la TV (HDMI-CEC) et le signal HDMI (DPMS) AVANT de lancer Pygame
+                set_software_display_power(True)
+                # 2. Laisser à la TV / Sway le temps d'initialiser la sortie HDMI
+                time.sleep(3)
+                # 3. Forcer la résolution configurée si disponible (cohérent avec schedule_worker)
+                output_name = get_display_output_name()
+                if output_name:
+                    width = config.get('display_width', 1920)
+                    height = config.get('display_height', 1080)
+                    try:
+                        subprocess.run(
+                            ['swaymsg', 'output', output_name, 'mode', f'{width}x{height}'],
+                            check=False, timeout=5, env=os.environ,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                        )
+                    except Exception as e:
+                        logger.debug(f"👤 Impossible de forcer la résolution au réveil : {e}")
+                # 4. Lancer (ou relancer proprement) le diaporama sur un écran déjà actif
                 if not is_slideshow_running():
                     start_slideshow()
-                set_software_display_power(True)
             elif action == "sleep":
-                logger.info("👤 Fin du délai de présence : mise en veille DPMS de l'écran.")
+                logger.info("👤 Fin du délai de présence : mise en veille DPMS/CEC de l'écran.")
+                # Arrêter le diaporama sans déclencher de prise connectée, puis éteindre l'écran (DPMS + CEC)
+                if is_slideshow_running():
+                    stop_slideshow(turn_off_display=False)
                 set_software_display_power(False)
 
         except Exception as e:

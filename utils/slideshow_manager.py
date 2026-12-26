@@ -176,7 +176,7 @@ def _stop_process_by_pid(pid):
             p.kill()
             logger.info(f"📟 Processus {pid} tué de force")
 
-def stop_slideshow():
+def stop_slideshow(turn_off_display=True):
     """Arrête le processus du diaporama de manière robuste, en attendant sa terminaison."""
     config = load_config()
     is_smart_plug_enabled = config.get("smart_plug_enabled", False)
@@ -206,8 +206,9 @@ def stop_slideshow():
             continue
 
     # Éteindre l'écran proprement (via prise ou DPMS)
-    logger.info("📟 Extinction de l'écran")
-    set_display_power(on=False)
+    if turn_off_display:
+        logger.info("📟 Extinction de l'écran")
+        set_display_power(on=False)
 
 def restart_slideshow_for_update():
     """

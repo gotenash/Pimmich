@@ -3358,3 +3358,18 @@ msgstr "En reposo"
 
 msgid "Indisponible"
 msgstr "No disponible"
+
+msgid "Contrôle TV HDMI-CEC"
+msgstr "Control TV HDMI-CEC"
+
+msgid ""
+"Envoie un ordre d'allumage/veille directement par le câble HDMI (via cec-ctl "
+"/ v4l-utils). Indispensable si votre TV se coupe complètement en veille et "
+"ne se rallume pas avec le seul signal HDMI."
+msgstr ""
+"Envía comandos de encendido/reposo directamente por el cable HDMI (mediante "
+"cec-ctl / v4l-utils). Imprescindible si tu TV se apaga por completo en "
+"reposo y no se despierta solo con la señal HDMI."
+
+msgid "Activer le contrôle HDMI-CEC (Allumer / Veille TV)"
+msgstr "Activar el control HDMI-CEC (Encender / Reposo TV)"
