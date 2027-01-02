@@ -1256,9 +1256,21 @@ def draw_overlay(screen, screen_width, screen_height, config, main_font, photo_m
                         flag_size = config.get("country_flag_size", "128x96")
                         flag_url = f"https://flagcdn.com/{flag_size}/{iso_code_country_flag_url}"
                             
-                        response = requests.get(flag_url, timeout=1.5)
-                        if response.status_code == 200:
-                            flag_pil = Image.open(BytesIO(response.content)).convert('RGBA')
+                        # Drapeaux locaux en priorite (fonctionne sans Internet)
+                        flags_dir = COUNTRY_CODES_PATH.parent
+                        flag_pil = None
+                        local_flag = flags_dir / flag_size / iso_code_country_flag_url
+                        default_flag = flags_dir / '192x144' / iso_code_country_flag_url
+                        if local_flag.exists():
+                            flag_pil = Image.open(local_flag).convert('RGBA')
+                        elif default_flag.exists():
+                            flag_dims = tuple(int(v) for v in flag_size.split('x'))
+                            flag_pil = Image.open(default_flag).convert('RGBA').resize(flag_dims, Image.LANCZOS)
+                        else:
+                            response = requests.get(flag_url, timeout=1.5)
+                            if response.status_code == 200:
+                                flag_pil = Image.open(BytesIO(response.content)).convert('RGBA')
+                        if flag_pil is not None:
                             
                             
                             # --- AJOUT : Appliquer une opacité au drapeau ---
